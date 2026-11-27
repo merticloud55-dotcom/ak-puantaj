@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>AK Puantaj</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="topbar">
+  <button id="backBtn" class="icon-btn hidden" aria-label="Geri">&#8592;</button>
+  <h1 id="title">AK Puantaj</h1>
+  <div id="topActions"></div>
+</header>
+
+<main id="view"></main>
+
+<nav id="tabbar">
+  <button data-tab="home" class="active"><span class="ti">&#8962;</span><span>Özet</span></button>
+  <button data-tab="att"><span class="ti">&#10003;</span><span>Puantaj</span></button>
+  <button data-tab="workers"><span class="ti">&#9787;</span><span>Personel</span></button>
+  <button data-tab="money"><span class="ti">&#8378;</span><span>Finans</span></button>
+  <button data-tab="reports"><span class="ti">&#9636;</span><span>Rapor</span></button>
+</nav>
+
+<div id="sheet" class="hidden">
+  <div class="sheet-backdrop"></div>
+  <div class="sheet-panel">
+    <div class="sheet-head"><h2 id="sheetTitle"></h2><button class="icon-btn" id="sheetClose">&#10005;</button></div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+<div id="toast" class="hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
