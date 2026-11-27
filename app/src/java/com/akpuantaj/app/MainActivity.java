@@ -49,7 +49,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setupEdgeToEdge();
+        try { setupEdgeToEdge(); } catch (Throwable t) { App.writeCrash(this, t, "setupEdgeToEdge (devam edildi)"); }
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -59,7 +59,19 @@ public class MainActivity extends Activity {
         statusBg.setBackgroundColor(PRIMARY);
         root.addView(statusBg, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
-        web = new WebView(this);
+        try {
+            web = new WebView(this);
+        } catch (Throwable t) {
+            // WebView güncelleniyor / devre dışı olabilir
+            App.writeCrash(this, t, "WebView oluşturulamadı");
+            android.widget.TextView tv = new android.widget.TextView(this);
+            tv.setPadding(48, 160, 48, 48);
+            tv.setTextSize(16);
+            tv.setText("Uygulama açılamadı: telefonunuzdaki \"Android System WebView\" bileşeni çalışmıyor.\n\n"
+                    + "Play Store'dan \"Android System WebView\" ve \"Chrome\" uygulamalarını güncelleyip tekrar deneyin.\n\nHata: " + t);
+            setContentView(tv);
+            return;
+        }
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -85,6 +97,19 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                // WebView işlemi çökerse uygulamayı kapatma; kaydet ve yeniden başlat
+                App.writeCrash(MainActivity.this, null, "WebView renderer gone (crash=" + (detail != null && detail.didCrash()) + ")");
+                try {
+                    if (root != null && web != null) root.removeView(web);
+                    if (web != null) web.destroy();
+                } catch (Throwable ignored) { }
+                web = null;
+                recreate();
+                return true;
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 if (HOST.equals(u.getHost())) return false;
@@ -99,6 +124,22 @@ public class MainActivity extends Activity {
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                try { applyInsets(v, insets); } catch (Throwable t) { App.writeCrash(MainActivity.this, t, "insets (devam edildi)"); }
+                return insets;
+            }
+        });
+        setContentView(root);
+        try { registerBack(); } catch (Throwable t) { App.writeCrash(this, t, "registerBack (devam edildi)"); }
+
+        if (savedInstanceState != null) {
+            web.restoreState(savedInstanceState);
+        } else {
+            web.loadUrl(START_URL);
+        }
+        showLastCrash();
+    }
+
+    private void applyInsets(View v, WindowInsets insets) {
                 int top, bottom, left, right;
                 if (Build.VERSION.SDK_INT >= 30) {
                     android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -114,17 +155,41 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams lp = statusBg.getLayoutParams();
                 if (lp.height != top) { lp.height = top; statusBg.setLayoutParams(lp); }
                 v.setPadding(left, 0, right, bottom);
-                return insets;
-            }
-        });
-        setContentView(root);
-        registerBack();
+    }
 
-        if (savedInstanceState != null) {
-            web.restoreState(savedInstanceState);
-        } else {
-            web.loadUrl(START_URL);
-        }
+    /** Bir önceki açılışta hata olduysa ekranda göster (kullanıcı ekran görüntüsü alıp gönderebilsin). */
+    private void showLastCrash() {
+        try {
+            final java.io.File f = new java.io.File(getFilesDir(), App.CRASH_FILE);
+            if (!f.exists()) return;
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            f.delete();
+            final String text = bos.toString("UTF-8");
+            android.widget.TextView tv = new android.widget.TextView(this);
+            tv.setText(text);
+            tv.setTextSize(11);
+            tv.setTextIsSelectable(true);
+            tv.setPadding(40, 20, 40, 20);
+            android.widget.ScrollView sv = new android.widget.ScrollView(this);
+            sv.addView(tv);
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("Önceki açılışta hata oluştu")
+                .setView(sv)
+                .setPositiveButton("Paylaş", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        Intent i = new Intent(Intent.ACTION_SEND);
+                        i.setType("text/plain");
+                        i.putExtra(Intent.EXTRA_TEXT, text);
+                        startActivity(Intent.createChooser(i, "Hata raporunu gönder"));
+                    }
+                })
+                .setNegativeButton("Kapat", null)
+                .show();
+        } catch (Throwable ignored) { }
     }
 
     /** Draws behind system bars on every Android version, so layout is the same as Android 15+ (enforced edge-to-edge). */
@@ -167,9 +232,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
-            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
-        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
+            }
+        } catch (Throwable ignored) { }
         super.onDestroy();
     }
 
@@ -180,6 +247,7 @@ public class MainActivity extends Activity {
     }
 
     private void handleBack() {
+        if (web == null) { moveTaskToBack(true); return; }
         web.evaluateJavascript("window.appBack ? window.appBack() : false", new ValueCallback<String>() {
             @Override
             public void onReceiveValue(String value) {
@@ -194,7 +262,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        web.saveState(outState);
+        if (web != null) web.saveState(outState);
     }
 
     private static String mime(String path) {
