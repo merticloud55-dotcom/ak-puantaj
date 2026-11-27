@@ -1,35 +1,21 @@
-/* AK Puantaj — şantiye puantaj, personel ve maliyet takibi (çevrimdışı) */
+/* AK Puantaj — şantiye puantaj, personel ve maliyet takibi
+   Bulut (Firebase) senkronlu; Yönetici / Şantiye şefi / Çalışan rolleri, telefon + şifre ile giriş */
 (function () {
   'use strict';
 
-  // ---------- Storage ----------
-  var KEY = 'akp_data_v1';
-  var DEFAULT_SETTINGS = {
-    company: 'Firmam',
-    currency: '₺',
-    hours: 8,          // günlük çalışma saati
-    otMult: 1.5,       // fazla mesai çarpanı
-    monthDiv: 30,      // aylık maaştan günlük hesap böleni
-    paidWeekendDaily: false // yevmiyelilerde hafta tatili ücretli mi
-  };
-  var db;
+  var VERSION = '2.0';
+  var DEFAULT_SETTINGS = { currency: '₺', hours: 8, otMult: 1.5, monthDiv: 30, paidWeekendDaily: false };
+  var ROLE_LABEL = { admin: 'Yönetici', chief: 'Şantiye şefi', worker: 'Çalışan', pending: 'Onay bekliyor' };
+  var FB = window.FB;
+  var CFG = window.AKP_CONFIG || {};
 
+  // ---------- In-memory data (filled by Firestore listeners) ----------
+  var db;
   function emptyDb() {
-    return { v: 1, settings: Object.assign({}, DEFAULT_SETTINGS), sites: [], workers: [], att: {}, payments: [], expenses: [] };
+    return { settings: Object.assign({ company: '' }, DEFAULT_SETTINGS), sites: [], workers: [], att: {}, payments: [], expenses: [], members: [] };
   }
-  function load() {
-    try {
-      var raw = localStorage.getItem(KEY);
-      db = raw ? JSON.parse(raw) : emptyDb();
-    } catch (e) { db = emptyDb(); }
-    db.settings = Object.assign({}, DEFAULT_SETTINGS, db.settings || {});
-    ['sites', 'workers', 'payments', 'expenses'].forEach(function (k) { if (!Array.isArray(db[k])) db[k] = []; });
-    if (!db.att || typeof db.att !== 'object') db.att = {};
-  }
-  function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(db)); }
-    catch (e) { toast('Kayıt hatası: ' + e.message); }
-  }
+  db = emptyDb();
+  var S = { user: null, phone: '', firmId: '', firm: null, me: null, unsubs: [], raw: {} };
 
   // ---------- Helpers ----------
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -40,12 +26,11 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function num(v) { var n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; }
+  function num(v) { var n = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(n) ? n : 0; }
   function round2(n) { return Math.round(n * 100) / 100; }
   function money(n) {
     var v = round2(n || 0);
-    var s = v.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return s + ' ' + db.settings.currency;
+    return v.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + db.settings.currency;
   }
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -61,18 +46,43 @@
   function shortDate(s) { var d = parseYmd(s); return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear(); }
   function addMonths(ym, n) { var d = parseYmd(ym + '-01'); d.setMonth(d.getMonth() + n); return ymd(d).slice(0, 7); }
   function initials(name) { return (name || '?').trim().split(/\s+/).slice(0, 2).map(function (w) { return w[0]; }).join('').toLocaleUpperCase('tr-TR'); }
-  function byName(a, b) { return a.name.localeCompare(b.name, 'tr'); }
+  function byName(a, b) { return (a.name || '').localeCompare(b.name || '', 'tr'); }
   function site(id) { for (var i = 0; i < db.sites.length; i++) if (db.sites[i].id === id) return db.sites[i]; return null; }
   function worker(id) { for (var i = 0; i < db.workers.length; i++) if (db.workers[i].id === id) return db.workers[i]; return null; }
   function siteName(id) { var s = site(id); return s ? s.name : 'Şantiye yok'; }
+  function role() { return S.me ? S.me.role : ''; }
+  function isAdmin() { return role() === 'admin'; }
+  function isChief() { return role() === 'chief'; }
+  function mySites() { return (S.me && S.me.sites) || []; }
+  function canSeeMoney() { return isAdmin(); }
+
+  function normPhone(p) {
+    var d = String(p || '').replace(/\D/g, '');
+    if (d.length === 12 && d.indexOf('90') === 0) d = d.slice(2);
+    if (d.length === 11 && d[0] === '0') d = d.slice(1);
+    return /^5\d{9}$/.test(d) ? d : '';
+  }
+  function fmtPhone(p) { return p && p.length === 10 ? '0' + p.slice(0, 3) + ' ' + p.slice(3, 6) + ' ' + p.slice(6, 8) + ' ' + p.slice(8) : (p || ''); }
 
   var toastTimer;
   function toast(msg) {
     var t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
-    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.add('hidden'); }, 2200);
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.add('hidden'); }, 2600);
   }
+  function errMsg(e) {
+    var c = (e && e.code) || '';
+    if (c.indexOf('permission-denied') >= 0) return 'Bu işlem için yetkiniz yok';
+    if (c === 'auth/wrong-password' || c === 'auth/invalid-credential' || c === 'auth/invalid-login-credentials') return 'Telefon numarası veya şifre hatalı';
+    if (c === 'auth/too-many-requests') return 'Çok fazla deneme yapıldı, biraz sonra tekrar deneyin';
+    if (c === 'auth/network-request-failed' || c === 'unavailable') return 'İnternet bağlantısı yok';
+    if (c === 'auth/weak-password') return 'Şifre en az 6 karakter olmalı';
+    if (c === 'auth/email-already-in-use') return 'Bu numara zaten kayıtlı';
+    if (c === 'auth/requires-recent-login') return 'Güvenlik için çıkış yapıp tekrar girin';
+    return 'Hata: ' + ((e && e.message) || e);
+  }
+  function fail(e) { console.error(e); toast(errMsg(e)); }
 
-  // ---------- Attendance statuses ----------
+  // ---------- Status / constants ----------
   var STATUS = {
     T: { label: 'Tam', short: 'T', color: 'var(--ok)' },
     Y: { label: 'Yarım', short: 'Y', color: 'var(--half)' },
@@ -85,18 +95,161 @@
   var EXP_CATS = ['Malzeme', 'Yemek', 'Yakıt', 'Ulaşım', 'Kira', 'Ekipman', 'Konaklama', 'Fatura', 'Taşeron', 'Diğer'];
   var PAY_TYPES = { avans: 'Avans', odeme: 'Maaş ödemesi', prim: 'Prim / Ek ödeme', kesinti: 'Kesinti' };
   var ROLES = ['Usta', 'Kalfa', 'Düz işçi', 'Operatör', 'Formen', 'Şoför', 'Mühendis', 'Teknisyen', 'Diğer'];
+  var PAY_FIELDS = ['payType', 'wage', 'otRate', 'iban', 'tc'];
+  var WORKER_FIELDS = ['name', 'phone', 'role', 'site', 'start', 'note', 'active'];
 
+  // ---------- Firestore refs ----------
+  function fref() { return FB.doc(FB.db, 'firms', S.firmId); }
+  function col(name) { return FB.collection(FB.db, 'firms', S.firmId, name); }
+  function dref(name, id) { return FB.doc(FB.db, 'firms', S.firmId, name, id); }
+  function attId(wid, ym, siteId) { return wid + '_' + ym + '_' + (siteId || '_'); }
+  function pick(o, keys) { var r = {}; keys.forEach(function (k) { if (o[k] !== undefined) r[k] = o[k]; }); return r; }
+  function clean(o) { var r = {}; Object.keys(o).forEach(function (k) { if (k !== 'id' && o[k] !== undefined) r[k] = o[k]; }); return r; }
+
+  // ---------- Listeners ----------
+  function stopListeners() { S.unsubs.forEach(function (u) { try { u(); } catch (e) {} }); S.unsubs = []; }
+  function listen(q, cb) {
+    S.unsubs.push(FB.onSnapshot(q, cb, function (e) { console.warn('listener', e); if (e.code !== 'permission-denied') toast(errMsg(e)); }));
+  }
+  function listToArr(snap) { var a = []; snap.forEach(function (d) { var o = d.data(); o.id = d.id; a.push(o); }); return a; }
+
+  function startData() {
+    stopListeners();
+    db = emptyDb();
+    S.raw = { workers: [], pay: {}, att: {} };
+    var r = role(), wid = S.me.worker;
+    listen(fref(), function (d) {
+      if (!d.exists()) return;
+      S.firm = d.data();
+      db.settings = Object.assign({}, DEFAULT_SETTINGS, S.firm.settings || {}, { company: S.firm.name || '' });
+      scheduleRender();
+    });
+    listen(col('sites'), function (s) { db.sites = listToArr(s); scheduleRender(); });
+
+    function onAtt(s) {
+      s.docChanges().forEach(function (ch) {
+        if (ch.type === 'removed') delete S.raw.att[ch.doc.id]; else S.raw.att[ch.doc.id] = ch.doc.data();
+      });
+      rebuildAtt(); scheduleRender();
+    }
+    if (r === 'admin') {
+      listen(col('workers'), function (s) { S.raw.workers = listToArr(s); mergeWorkers(); scheduleRender(); });
+      listen(col('pay'), function (s) { S.raw.pay = {}; s.forEach(function (d) { S.raw.pay[d.id] = d.data(); }); mergeWorkers(); scheduleRender(); });
+      listen(col('att'), onAtt);
+      listen(col('payments'), function (s) { db.payments = listToArr(s); scheduleRender(); });
+      listen(col('expenses'), function (s) { db.expenses = listToArr(s); scheduleRender(); });
+      listen(col('members'), function (s) { db.members = listToArr(s); scheduleRender(); updateBadge(); });
+    } else if (r === 'chief') {
+      listen(col('workers'), function (s) { S.raw.workers = listToArr(s); mergeWorkers(); scheduleRender(); });
+      var ss = mySites().slice(0, 30);
+      if (ss.length) {
+        listen(FB.query(col('att'), FB.where('site', 'in', ss)), onAtt);
+        listen(FB.query(col('expenses'), FB.where('site', 'in', ss)), function (s) { db.expenses = listToArr(s); scheduleRender(); });
+      }
+    } else if (r === 'worker' && wid) {
+      listen(dref('workers', wid), function (d) { S.raw.workers = d.exists() ? [Object.assign(d.data(), { id: d.id })] : []; mergeWorkers(); scheduleRender(); });
+      listen(dref('pay', wid), function (d) { S.raw.pay = {}; if (d.exists()) S.raw.pay[wid] = d.data(); mergeWorkers(); scheduleRender(); });
+      listen(FB.query(col('att'), FB.where('worker', '==', wid)), onAtt);
+      listen(FB.query(col('payments'), FB.where('worker', '==', wid)), function (s) { db.payments = listToArr(s); scheduleRender(); });
+    }
+  }
+  function mergeWorkers() {
+    db.workers = S.raw.workers.map(function (w) { return Object.assign({ payType: 'daily', wage: 0, otRate: '' }, w, S.raw.pay[w.id] || {}); });
+  }
+  function rebuildAtt() {
+    var att = {};
+    Object.keys(S.raw.att).forEach(function (id) {
+      var a = S.raw.att[id], days = a.d || {};
+      Object.keys(days).forEach(function (dd) {
+        var date = a.ym + '-' + dd;
+        if (!att[date]) att[date] = {};
+        att[date][a.worker] = Object.assign({}, days[dd], { site: a.site || '' });
+      });
+    });
+    db.att = att;
+  }
+
+  var renderTimer = null, renderPending = false;
+  function scheduleRender() {
+    renderPending = true;
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(function () {
+      var a = document.activeElement;
+      if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && $('#view').contains(a)) return; // kullanıcı yazarken bozma
+      renderPending = false;
+      if (S.ready) renderKeepScroll();
+    }, 60);
+  }
+  document.addEventListener('focusout', function () { if (renderPending) setTimeout(scheduleRender, 50); });
+  function renderKeepScroll() {
+    var y = window.scrollY, gw = $('.grid-wrap'), gl = gw ? gw.scrollLeft : 0;
+    render();
+    var g2 = $('.grid-wrap'); if (g2 && gw) g2.scrollLeft = gl;
+    window.scrollTo(0, y);
+  }
+
+  // ---------- Writes ----------
   function getAtt(date, wid) { return (db.att[date] && db.att[date][wid]) || null; }
   function setAtt(date, wid, patch) {
-    if (!db.att[date]) db.att[date] = {};
-    var cur = db.att[date][wid] || {};
+    var cur = getAtt(date, wid) || {};
     var w = worker(wid);
     var next = Object.assign({}, cur, patch);
-    if (!next.site && w) next.site = w.site || '';
-    if (!next.s && !num(next.m) && !next.n) delete db.att[date][wid];
-    else db.att[date][wid] = next;
-    if (!Object.keys(db.att[date]).length) delete db.att[date];
-    save();
+    if (next.site === undefined || next.site === null) next.site = (w && w.site) || '';
+    var ym = date.slice(0, 7), dd = date.slice(8, 10);
+    var entry = {};
+    if (next.s) entry.s = next.s;
+    if (num(next.m)) entry.m = num(next.m);
+    if (next.n) entry.n = next.n;
+    var empty = !Object.keys(entry).length;
+    // local (anında görünsün)
+    if (!db.att[date]) db.att[date] = {};
+    if (empty) delete db.att[date][wid]; else db.att[date][wid] = Object.assign({ site: next.site }, entry);
+    var ops = [];
+    if (cur.site !== undefined && getAttDocHas(wid, ym, cur.site, dd) && (cur.site !== next.site || empty)) {
+      var upd = {}; upd['d.' + dd] = FB.deleteField();
+      ops.push(FB.updateDoc(dref('att', attId(wid, ym, cur.site)), upd));
+    }
+    if (!empty) {
+      var data = { worker: wid, ym: ym, site: next.site || '', d: {} };
+      data.d[dd] = entry;
+      ops.push(FB.setDoc(dref('att', attId(wid, ym, next.site)), data, { merge: true }));
+      // merge:true iç içe alanları birleştirir; gün kaydının eski alanlarını temizlemek için tamamen yaz
+      var upd2 = {}; upd2['d.' + dd] = entry;
+      ops.push(FB.updateDoc(dref('att', attId(wid, ym, next.site)), upd2).catch(function () {}));
+    }
+    Promise.all(ops).catch(fail);
+  }
+  function getAttDocHas(wid, ym, siteId, dd) {
+    var a = S.raw.att[attId(wid, ym, siteId)];
+    return !!(a && a.d && a.d[dd]);
+  }
+  function saveSite(s) { var id = s.id || uid(); FB.setDoc(dref('sites', id), clean(s)).catch(fail); return id; }
+  function saveWorker(w) {
+    var id = w.id || uid();
+    var b = FB.writeBatch(FB.db);
+    var base = pick(w, WORKER_FIELDS); base.active = !!w.active;
+    b.set(dref('workers', id), base);
+    var p = pick(w, PAY_FIELDS); p.wage = num(p.wage); p.otRate = p.otRate === '' || p.otRate == null ? '' : num(p.otRate);
+    b.set(dref('pay', id), p);
+    b.commit().catch(fail);
+    return id;
+  }
+  function saveDoc(colName, o) {
+    var id = o.id || uid();
+    FB.setDoc(dref(colName, id), clean(o)).catch(fail);
+    return id;
+  }
+  function delDoc(colName, id) { FB.deleteDoc(dref(colName, id)).catch(fail); }
+  function commitOps(ops) { // [ [type, ref, data] ] — 400'lük parçalar halinde
+    var chunks = [];
+    for (var i = 0; i < ops.length; i += 400) chunks.push(ops.slice(i, i + 400));
+    return chunks.reduce(function (p, ch) {
+      return p.then(function () {
+        var b = FB.writeBatch(FB.db);
+        ch.forEach(function (o) { if (o[0] === 'set') b.set(o[1], o[2]); else if (o[0] === 'del') b.delete(o[1]); else b.update(o[1], o[2]); });
+        return b.commit();
+      });
+    }, Promise.resolve());
   }
 
   // ---------- Calculations ----------
@@ -115,7 +268,6 @@
     if (w.payType !== 'monthly' && s === 'H' && db.settings.paidWeekendDaily) return 1;
     return 0;
   }
-  // Summary for worker within a month; optional siteId restricts entries to that site
   function workerMonth(w, ym, siteId) {
     var r = { T: 0, Y: 0, X: 0, I: 0, R: 0, H: 0, paidDays: 0, otHours: 0, base: 0, ot: 0, prim: 0, kesinti: 0, avans: 0, odeme: 0 };
     var n = daysInMonth(ym);
@@ -159,10 +311,33 @@
     attMode: 'day', attDate: today(), attMonth: thisMonth(), attSite: '',
     wFilter: 'active', wSearch: '',
     moneyMode: 'exp', moneyMonth: thisMonth(), moneySite: '',
-    repMode: 'workers', repMonth: thisMonth(), repSite: ''
+    repMode: 'workers', repMonth: thisMonth(), repSite: '',
+    meMonth: thisMonth()
   };
-  var TITLES = { home: 'AK Puantaj', att: 'Puantaj', workers: 'Personel', money: 'Finans', reports: 'Raporlar', sites: 'Şantiyeler', settings: 'Ayarlar' };
-
+  var TITLES = { home: 'AK Puantaj', att: 'Puantaj', workers: 'Personel', money: 'Finans', reports: 'Raporlar', sites: 'Şantiyeler', settings: 'Ayarlar', users: 'Kullanıcılar', account: 'Hesabım', me: 'Puantajım' };
+  var TABS = {
+    admin: [['home', '&#8962;', 'Özet'], ['att', '&#10003;', 'Puantaj'], ['workers', '&#9787;', 'Personel'], ['money', '&#8378;', 'Finans'], ['reports', '&#9636;', 'Rapor']],
+    chief: [['att', '&#10003;', 'Puantaj'], ['workers', '&#9787;', 'Personel'], ['money', '&#8378;', 'Giderler'], ['account', '&#9881;', 'Hesabım']],
+    worker: [['me', '&#10003;', 'Puantajım'], ['account', '&#9881;', 'Hesabım']]
+  };
+  function buildTabs() {
+    var tabs = TABS[role()] || [];
+    $('#tabbar').innerHTML = tabs.map(function (t) {
+      return '<button data-tab="' + t[0] + '"><span class="ti">' + t[1] + '</span><span>' + t[2] + '</span>' + (t[0] === 'home' ? '<i class="badge hidden" id="pendBadge"></i>' : '') + '</button>';
+    }).join('');
+    $$('#tabbar button').forEach(function (b) { b.onclick = function () { go(b.dataset.tab); }; });
+    state.tab = tabs.length ? tabs[0][0] : 'home';
+  }
+  function updateBadge() {
+    var b = $('#pendBadge'); if (!b) return;
+    var n = db.members.filter(function (m) { return m.role === 'pending'; }).length;
+    b.textContent = n; b.classList.toggle('hidden', !n);
+  }
+  function setChrome(on) {
+    $('#topbar').classList.toggle('hidden', !on);
+    $('#tabbar').classList.toggle('hidden', !on);
+    document.body.classList.toggle('bare', !on);
+  }
   function go(tab, sub) {
     state.tab = tab; state.sub = sub || null;
     $$('#tabbar button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === tab); });
@@ -170,6 +345,7 @@
     window.scrollTo(0, 0);
   }
   function render() {
+    if (!S.ready) return;
     var name = state.sub || state.tab;
     $('#title').textContent = name === 'home' ? (db.settings.company || 'AK Puantaj') : TITLES[name];
     $('#backBtn').classList.toggle('hidden', !state.sub);
@@ -185,12 +361,14 @@
 
   window.appBack = function () {
     if (!$('#sheet').classList.contains('hidden')) { closeSheet(); return true; }
+    if (!S.ready) { if (authBack) { authBack(); return true; } return false; }
     if (state.sub) { go(state.tab); return true; }
-    if (state.tab !== 'home') { go('home'); return true; }
+    var first = (TABS[role()] || [['home']])[0][0];
+    if (state.tab !== first) { go(first); return true; }
     return false;
   };
 
-  // ---------- Sheet (modal) ----------
+  // ---------- Sheet ----------
   function openSheet(title, html, bind) {
     $('#sheetTitle').textContent = title;
     $('#sheetBody').innerHTML = html;
@@ -204,17 +382,21 @@
       $('[data-yes]', b).onclick = function () { closeSheet(); onYes(); };
     });
   }
-
+  function visibleSites() {
+    var all = db.sites.slice().sort(byName);
+    if (isChief()) return all.filter(function (s) { return mySites().indexOf(s.id) >= 0; });
+    return all;
+  }
   function siteOptions(sel, allLabel, onlyActive) {
     var h = allLabel ? '<option value="">' + esc(allLabel) + '</option>' : '';
-    db.sites.slice().sort(byName).forEach(function (s) {
+    visibleSites().forEach(function (s) {
       if (onlyActive && s.status === 'closed' && s.id !== sel) return;
       h += '<option value="' + s.id + '"' + (s.id === sel ? ' selected' : '') + '>' + esc(s.name) + (s.status === 'closed' ? ' (kapalı)' : '') + '</option>';
     });
     return h;
   }
-  function workerOptions(sel, onlyActive) {
-    var h = '<option value="">Personel seçin</option>';
+  function workerOptions(sel, onlyActive, placeholder) {
+    var h = '<option value="">' + esc(placeholder || 'Personel seçin') + '</option>';
     db.workers.slice().sort(byName).forEach(function (w) {
       if (onlyActive && !w.active && w.id !== sel) return;
       h += '<option value="' + w.id + '"' + (w.id === sel ? ' selected' : '') + '>' + esc(w.name) + '</option>';
@@ -227,6 +409,14 @@
     }).join('') + '</div>';
   }
   function emptyBox(icon, text) { return '<div class="empty"><div class="e">' + icon + '</div>' + text + '</div>'; }
+  function formVals(root) {
+    var v = {};
+    $$('input[name],select[name],textarea[name]', root).forEach(function (i) {
+      if (i.type === 'checkbox' && i.dataset.multi) { if (!v[i.name]) v[i.name] = []; if (i.checked) v[i.name].push(i.value); }
+      else v[i.name] = i.type === 'checkbox' ? i.checked : i.value;
+    });
+    return v;
+  }
 
   // ---------- File I/O ----------
   function saveFile(name, mime, content) {
@@ -240,9 +430,7 @@
     if (navigator.share) navigator.share({ title: title, text: text }).catch(function () {});
     else { try { navigator.clipboard.writeText(text); toast('Panoya kopyalandı'); } catch (e) { alert(text); } }
   }
-  function printPage(name) {
-    if (window.AndroidApp) window.AndroidApp.print(name); else window.print();
-  }
+  function printPage(name) { if (window.AndroidApp) window.AndroidApp.print(name); else window.print(); }
   function csv(rows) {
     return '﻿' + rows.map(function (r) {
       return r.map(function (c) {
@@ -253,13 +441,50 @@
   }
   function csvNum(n) { return round2(n).toFixed(2).replace('.', ','); }
 
+  // Yedek formatı (v1): { settings, sites, workers(+ücret), att{tarih:{personel:{s,m,n,site}}}, payments, expenses }
+  function exportData() {
+    return { v: 1, settings: Object.assign({}, db.settings), sites: db.sites, workers: db.workers, att: db.att, payments: db.payments, expenses: db.expenses };
+  }
+  function importData(data, replace) {
+    var ops = [];
+    if (replace) {
+      db.sites.forEach(function (x) { ops.push(['del', dref('sites', x.id)]); });
+      db.workers.forEach(function (x) { ops.push(['del', dref('workers', x.id)]); ops.push(['del', dref('pay', x.id)]); });
+      Object.keys(S.raw.att).forEach(function (id) { ops.push(['del', dref('att', id)]); });
+      db.payments.forEach(function (x) { ops.push(['del', dref('payments', x.id)]); });
+      db.expenses.forEach(function (x) { ops.push(['del', dref('expenses', x.id)]); });
+    }
+    (data.sites || []).forEach(function (s) { ops.push(['set', dref('sites', s.id), clean(s)]); });
+    (data.workers || []).forEach(function (w) {
+      var base = pick(w, WORKER_FIELDS); base.active = w.active !== false;
+      ops.push(['set', dref('workers', w.id), base]);
+      var p = pick(w, PAY_FIELDS); p.wage = num(p.wage);
+      ops.push(['set', dref('pay', w.id), p]);
+    });
+    var docs = {};
+    Object.keys(data.att || {}).forEach(function (date) {
+      Object.keys(data.att[date]).forEach(function (wid) {
+        var e = data.att[date][wid], ym = date.slice(0, 7), id = attId(wid, ym, e.site || '');
+        if (!docs[id]) docs[id] = { worker: wid, ym: ym, site: e.site || '', d: {} };
+        var entry = {}; if (e.s) entry.s = e.s; if (num(e.m)) entry.m = num(e.m); if (e.n) entry.n = e.n;
+        if (Object.keys(entry).length) docs[id].d[date.slice(8, 10)] = entry;
+      });
+    });
+    Object.keys(docs).forEach(function (id) { ops.push(['set', dref('att', id), docs[id]]); });
+    (data.payments || []).forEach(function (p) { ops.push(['set', dref('payments', p.id), clean(p)]); });
+    (data.expenses || []).forEach(function (x) { ops.push(['set', dref('expenses', x.id), clean(x)]); });
+    if (data.settings) {
+      var st = pick(data.settings, Object.keys(DEFAULT_SETTINGS));
+      ops.push(['update', fref(), { settings: Object.assign({}, db.settings && pick(db.settings, Object.keys(DEFAULT_SETTINGS)), st) }]);
+    }
+    toast('Aktarılıyor…');
+    return commitOps(ops).then(function () { toast('Veriler aktarıldı'); }).catch(fail);
+  }
   window.onFileImported = function (text) {
     try {
       var data = JSON.parse(text);
       if (!data || !Array.isArray(data.workers) || !Array.isArray(data.sites)) throw new Error('Geçersiz yedek dosyası');
-      confirmBox('Mevcut tüm veriler yedekteki verilerle değiştirilecek. Devam edilsin mi?', function () {
-        localStorage.setItem(KEY, JSON.stringify(data)); load(); go('home'); toast('Yedek geri yüklendi');
-      }, 'Geri yükle');
+      confirmBox('Firmadaki mevcut tüm veriler yedekteki verilerle değiştirilecek. Devam edilsin mi?', function () { importData(data, true); }, 'Geri yükle');
     } catch (e) { toast('Hata: ' + e.message); }
   };
   function importBackup() {
@@ -273,11 +498,261 @@
   }
 
   // =====================================================================
+  // AUTH SCREENS
+  // =====================================================================
+  var authBack = null;
+  function authScreen(html, bind, back) {
+    S.ready = false;
+    setChrome(false);
+    closeSheet();
+    var old = $('.fab'); if (old) old.remove();
+    authBack = back || null;
+    $('#view').innerHTML = '<div class="auth"><div class="auth-logo"><img src="icon.png" alt=""><div><b>AK Puantaj</b><span>Şantiye puantaj ve maliyet takibi</span></div></div>' + html + '</div>';
+    if (bind) bind($('#view'));
+    window.scrollTo(0, 0);
+  }
+  function busy(btn, on, label) {
+    if (!btn) return;
+    if (on) { btn.dataset.l = btn.textContent; btn.textContent = label || 'Lütfen bekleyin…'; btn.disabled = true; }
+    else { btn.textContent = btn.dataset.l || btn.textContent; btn.disabled = false; }
+  }
+  function pwField(name, label, ph) {
+    return '<label class="f"><span>' + label + '</span><div class="pw"><input type="password" name="' + name + '" autocomplete="' + (name === 'pw' ? 'current-password' : 'new-password') + '" placeholder="' + (ph || '') + '"><button type="button" class="eye" tabindex="-1">👁</button></div></label>';
+  }
+  function bindEyes(root) {
+    $$('.eye', root).forEach(function (b) { b.onclick = function () { var i = b.previousElementSibling; i.type = i.type === 'password' ? 'text' : 'password'; }; });
+  }
+  function phoneField(val) {
+    return '<label class="f"><span>Cep telefonu</span><input type="tel" name="phone" inputmode="tel" autocomplete="tel" placeholder="05xx xxx xx xx" value="' + esc(val || '') + '"></label>';
+  }
+
+  function showSetupNeeded() {
+    authScreen('<div class="card"><h3>Kurulum gerekli</h3><p class="muted">Bu sürümde bulut bağlantı ayarları (Firebase) henüz girilmemiş. Uygulamayı derleyen kişinin <b>config.js</b> dosyasına Firebase proje bilgilerini eklemesi gerekiyor.</p></div>');
+  }
+
+  function showLogin(msg) {
+    authScreen(
+      (msg ? '<div class="card notice">' + esc(msg) + '</div>' : '') +
+      '<div class="card"><h3>Giriş yap</h3>' + phoneField(localStorage.getItem('akp_last_phone') || '') + pwField('pw', 'Şifre') +
+      '<button class="btn block" data-login>Giriş yap</button>' +
+      '<button class="link" data-forgot>Şifremi unuttum</button></div>' +
+      '<div class="card"><h3>Hesabınız yok mu?</h3>' +
+      '<button class="btn block ghost" data-join>Firmaya katıl (şef / çalışan)</button>' +
+      '<button class="btn block ghost" data-new style="margin-top:8px">Yeni firma oluştur (yönetici)</button></div>' +
+      '<p class="muted small center">v' + VERSION + '</p>',
+      function (el) {
+        bindEyes(el);
+        $('[data-login]', el).onclick = function () { doLogin(el, this); };
+        $('[name=pw]', el).addEventListener('keydown', function (e) { if (e.key === 'Enter') doLogin(el, $('[data-login]', el)); });
+        $('[data-join]', el).onclick = function () { showRegister('join'); };
+        $('[data-new]', el).onclick = function () { showRegister('new'); };
+        $('[data-forgot]', el).onclick = function () {
+          openSheet('Şifremi unuttum', '<p>Güvenlik nedeniyle şifre SMS ile sıfırlanmaz.</p><ol class="muted"><li>Firmanızdaki <b>yöneticiye</b> haber verin.</li><li>Yönetici <b>Ayarlar → Kullanıcılar</b> ekranında adınıza dokunup <b>"Şifre sıfırla"</b> der.</li><li>Siz aynı telefon numarasıyla <b>"Firmaya katıl"</b> diyerek yeni şifre belirlersiniz. Yönetici onaylayınca eski kayıtlarınız aynen görünür.</li></ol><p class="muted small">Yöneticiyseniz ve şifrenizi unuttuysanız, firmadaki diğer bir yönetici bu işlemi yapabilir. Bu yüzden en az iki yönetici tanımlamanız önerilir.</p><button class="btn block" data-ok>Tamam</button>', function (b) { $('[data-ok]', b).onclick = closeSheet; });
+        };
+      });
+  }
+  function doLogin(el, btn) {
+    var phone = normPhone($('[name=phone]', el).value), pw = $('[name=pw]', el).value;
+    if (!phone) { toast('Geçerli bir cep telefonu girin (05xx…)'); return; }
+    if (!pw) { toast('Şifre girin'); return; }
+    busy(btn, true, 'Giriş yapılıyor…');
+    FB.getDoc(FB.doc(FB.db, 'phones', phone)).then(function (d) {
+      if (!d.exists()) throw { code: 'x/no-phone' };
+      return FB.signInWithEmailAndPassword(FB.auth, d.data().email, pw);
+    }).then(function () {
+      localStorage.setItem('akp_last_phone', fmtPhone(phone));
+    }).catch(function (e) {
+      busy(btn, false);
+      if (e.code === 'x/no-phone') toast('Bu numarayla kayıt bulunamadı. Önce kayıt olun.');
+      else toast(errMsg(e));
+    });
+  }
+
+  function showRegister(mode) {
+    var signed = !!S.user;
+    authScreen(
+      '<div class="card"><h3>' + (mode === 'new' ? 'Yeni firma oluştur' : 'Firmaya katıl') + '</h3>' +
+      (mode === 'new'
+        ? '<p class="muted small">Firmayı oluşturan kişi <b>yönetici</b> olur. Ardından size verilen <b>firma kodunu</b> şef ve çalışanlarınızla paylaşırsınız.</p><label class="f"><span>Firma adı</span><input name="firm" placeholder="Örn. AK İnşaat"></label>'
+        : '<p class="muted small">Firma kodunu yöneticinizden alın. Kayıttan sonra yönetici sizi onaylayıp görevinizi (şef / çalışan) belirler.</p><label class="f"><span>Firma kodu</span><input name="code" maxlength="6" autocapitalize="characters" placeholder="Örn. K7M2QX" style="text-transform:uppercase;letter-spacing:3px;font-weight:700"></label>' +
+          '<label class="f"><span>Görevim</span><select name="want"><option value="worker">Çalışan</option><option value="chief">Şantiye şefi / puantajcı</option></select></label>') +
+      '<label class="f"><span>Ad soyad</span><input name="name" autocomplete="name"></label>' +
+      (signed ? '' : phoneField('') + pwField('pw1', 'Şifre belirleyin', 'En az 6 karakter') + pwField('pw2', 'Şifre (tekrar)')) +
+      '<button class="btn block" data-go>' + (mode === 'new' ? 'Firmayı oluştur' : 'Katılım isteği gönder') + '</button></div>' +
+      (signed ? '<button class="link" data-out>Çıkış yap</button>' : '<button class="link" data-back>← Girişe dön</button>'),
+      function (el) {
+        bindEyes(el);
+        var back = $('[data-back]', el); if (back) back.onclick = function () { showLogin(); };
+        var out = $('[data-out]', el); if (out) out.onclick = logout;
+        $('[data-go]', el).onclick = function () { doRegister(mode, el, this); };
+      }, signed ? null : function () { showLogin(); });
+  }
+  function randCode() {
+    var A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', s = '';
+    for (var i = 0; i < 6; i++) s += A[Math.floor(Math.random() * A.length)];
+    return s;
+  }
+  function doRegister(mode, el, btn) {
+    var v = formVals(el);
+    var name = (v.name || '').trim();
+    var phone = S.user ? S.phone : normPhone(v.phone);
+    if (mode === 'new' && !(v.firm || '').trim()) { toast('Firma adı girin'); return; }
+    var code = (v.code || '').trim().toUpperCase();
+    if (mode === 'join' && code.length !== 6) { toast('6 haneli firma kodunu girin'); return; }
+    if (name.length < 3) { toast('Ad soyad girin'); return; }
+    if (!phone) { toast('Geçerli bir cep telefonu girin (05xx…)'); return; }
+    if (!S.user) {
+      if ((v.pw1 || '').length < 6) { toast('Şifre en az 6 karakter olmalı'); return; }
+      if (v.pw1 !== v.pw2) { toast('Şifreler aynı değil'); return; }
+    }
+    busy(btn, true, 'Kaydediliyor…');
+    var joinFirm = '';
+    var p = Promise.resolve();
+    if (mode === 'join') {
+      p = p.then(function () { return FB.getDoc(FB.doc(FB.db, 'codes', code)); }).then(function (d) {
+        if (!d.exists()) throw { code: 'x/bad-code' };
+        joinFirm = d.data().firm;
+      });
+    }
+    if (!S.user) {
+      p = p.then(function () { return FB.getDoc(FB.doc(FB.db, 'phones', phone)); }).then(function (d) {
+        if (d.exists()) throw { code: 'x/phone-used' };
+        var email = phone + '.' + Math.random().toString(36).slice(2, 8) + '@akpuantaj.app';
+        S.registering = true;
+        return FB.createUserWithEmailAndPassword(FB.auth, email, v.pw1).then(function (cred) {
+          return FB.setDoc(FB.doc(FB.db, 'phones', phone), { uid: cred.user.uid, email: email, firm: '', created: Date.now() }).then(function () { return cred.user; });
+        });
+      });
+    } else {
+      p = p.then(function () { return S.user; });
+    }
+    p.then(function (user) {
+      var b = FB.writeBatch(FB.db);
+      var fid;
+      if (mode === 'new') {
+        fid = FB.doc(FB.collection(FB.db, 'firms')).id;
+        var c = randCode();
+        b.set(FB.doc(FB.db, 'firms', fid), { name: v.firm.trim(), owner: user.uid, code: c, settings: DEFAULT_SETTINGS, created: Date.now() });
+        b.set(FB.doc(FB.db, 'firms', fid, 'members', user.uid), { name: name, phone: phone, role: 'admin', sites: [], worker: '', created: Date.now() });
+        b.set(FB.doc(FB.db, 'codes', c), { firm: fid });
+      } else {
+        fid = joinFirm;
+        b.set(FB.doc(FB.db, 'firms', fid, 'members', user.uid), { name: name, phone: phone, role: 'pending', want: v.want || 'worker', sites: [], worker: '', created: Date.now() });
+      }
+      b.set(FB.doc(FB.db, 'users', user.uid), { firm: fid, phone: phone, name: name });
+      b.set(FB.doc(FB.db, 'phones', phone), { uid: user.uid, email: user.email, firm: fid }, { merge: true });
+      return b.commit();
+    }).then(function () {
+      S.registering = false;
+      localStorage.setItem('akp_last_phone', fmtPhone(phone));
+      boot(FB.auth.currentUser);
+    }).catch(function (e) {
+      S.registering = false;
+      busy(btn, false);
+      if (e.code === 'x/bad-code') toast('Firma kodu bulunamadı');
+      else if (e.code === 'x/phone-used') toast('Bu numara zaten kayıtlı. Giriş yapın.');
+      else fail(e);
+      if (FB.auth.currentUser && !S.user) boot(FB.auth.currentUser);
+    });
+  }
+
+  function showPending() {
+    authScreen('<div class="card center"><div style="font-size:44px">⏳</div><h3>Onay bekleniyor</h3><p class="muted">Katılım isteğiniz <b>' + esc((S.firm && S.firm.name) || 'firmaya') + '</b> yöneticisine iletildi. Yönetici onayladığında uygulama otomatik açılacak.</p><p class="muted small">' + esc(S.me.name) + ' · ' + fmtPhone(S.phone) + '</p></div>' +
+      '<button class="btn block ghost" data-cancel>İsteği iptal et</button><button class="link" data-out>Çıkış yap</button>',
+      function (el) {
+        $('[data-out]', el).onclick = logout;
+        $('[data-cancel]', el).onclick = function () {
+          FB.deleteDoc(FB.doc(FB.db, 'firms', S.firmId, 'members', S.user.uid)).then(function () { return FB.setDoc(FB.doc(FB.db, 'users', S.user.uid), { firm: '' }, { merge: true }); })
+            .then(function () { boot(S.user); }).catch(fail);
+        };
+      });
+  }
+  function showNoFirm(msg) {
+    authScreen((msg ? '<div class="card notice">' + esc(msg) + '</div>' : '') +
+      '<div class="card"><h3>Firma bağlantısı</h3><p class="muted">Hesabınız şu an bir firmaya bağlı değil.</p>' +
+      '<button class="btn block" data-join>Firma koduyla katıl</button><button class="btn block ghost" style="margin-top:8px" data-new>Yeni firma oluştur</button></div>' +
+      '<button class="link" data-out>Çıkış yap</button>',
+      function (el) {
+        $('[data-join]', el).onclick = function () { showRegister('join'); };
+        $('[data-new]', el).onclick = function () { showRegister('new'); };
+        $('[data-out]', el).onclick = logout;
+      });
+  }
+  function logout() {
+    stopListeners(); stopSession();
+    S.ready = false;
+    FB.signOut(FB.auth).catch(function () {});
+  }
+
+  // ---------- Session boot ----------
+  var sessionUnsubs = [];
+  function stopSession() { sessionUnsubs.forEach(function (u) { try { u(); } catch (e) {} }); sessionUnsubs = []; }
+  function loading(text) { authScreen('<div class="card center"><div class="spinner"></div><p class="muted">' + esc(text || 'Yükleniyor…') + '</p></div>'); }
+
+  function boot(user) {
+    stopListeners(); stopSession();
+    S.user = user; S.ready = false; S.me = null; S.firm = null; S.firmId = '';
+    if (!user) { showLogin(); return; }
+    if (S.registering) return;
+    loading();
+    FB.getDoc(FB.doc(FB.db, 'users', user.uid)).then(function (u) {
+      var data = u.exists() ? u.data() : {};
+      S.phone = data.phone || (user.email || '').split('.')[0];
+      if (!data.firm) { showNoFirm(); return; }
+      S.firmId = data.firm;
+      var lastKey = '';
+      sessionUnsubs.push(FB.onSnapshot(FB.doc(FB.db, 'firms', S.firmId, 'members', user.uid), function (m) {
+        if (!m.exists()) {
+          stopListeners(); S.ready = false;
+          FB.setDoc(FB.doc(FB.db, 'users', user.uid), { firm: '' }, { merge: true }).catch(function () {});
+          showNoFirm('Hesabınız firmadan çıkarıldı veya katılım isteğiniz reddedildi.');
+          return;
+        }
+        S.me = m.data(); S.me.uid = user.uid;
+        var key = S.me.role + '|' + (S.me.sites || []).join(',') + '|' + (S.me.worker || '');
+        if (S.me.role === 'pending') {
+          lastKey = key;
+          FB.getDoc(FB.doc(FB.db, 'firms', S.firmId)).then(function (f) { S.firm = f.exists() ? f.data() : null; showPending(); }).catch(function () { showPending(); });
+          return;
+        }
+        if (key !== lastKey) {
+          lastKey = key;
+          enterApp();
+        }
+      }, function (e) { fail(e); showNoFirm(); }));
+    }).catch(function (e) {
+      if (e && e.code === 'unavailable') { toast('İnternet bağlantısı yok — tekrar deneniyor'); setTimeout(function () { boot(user); }, 4000); }
+      else { fail(e); showLogin(); }
+    });
+  }
+  function enterApp() {
+    startData();
+    S.ready = true;
+    setChrome(true);
+    authBack = null;
+    buildTabs();
+    if (isChief() && state.attSite && mySites().indexOf(state.attSite) < 0) state.attSite = '';
+    go(state.tab);
+    if (isAdmin()) setTimeout(offerLegacyImport, 1500);
+  }
+  function offerLegacyImport() {
+    var raw;
+    try { raw = localStorage.getItem('akp_data_v1'); } catch (e) { return; }
+    if (!raw || localStorage.getItem('akp_legacy_done')) return;
+    var data; try { data = JSON.parse(raw); } catch (e) { return; }
+    if (!data || !(data.workers || []).length) return;
+    openSheet('Eski veriler bulundu', '<p>Bu telefonda uygulamanın önceki (çevrimdışı) sürümünden kalan <b>' + data.workers.length + ' personel</b> ve <b>' + (data.sites || []).length + ' şantiye</b> kaydı var. Firmanıza aktarılsın mı?</p><div class="btn-row"><button class="btn ghost" data-no>Hayır</button><button class="btn" data-yes>Aktar</button></div>', function (b) {
+      $('[data-no]', b).onclick = function () { localStorage.setItem('akp_legacy_done', '1'); closeSheet(); };
+      $('[data-yes]', b).onclick = function () { localStorage.setItem('akp_legacy_done', '1'); closeSheet(); importData(data, false); };
+    });
+  }
+
+  // =====================================================================
   // VIEWS
   // =====================================================================
   var VIEWS = {};
 
-  // ---------- HOME ----------
+  // ---------- HOME (yönetici) ----------
   VIEWS.home = function (el) {
     setActions('<button class="icon-btn" data-go="settings" aria-label="Ayarlar">&#9881;</button>');
     $('[data-go]', $('#topActions')).onclick = function () { go('home', 'settings'); };
@@ -285,20 +760,25 @@
     var activeWorkers = db.workers.filter(function (w) { return w.active; });
     var activeSites = db.sites.filter(function (s) { return s.status !== 'closed'; });
     var day = db.att[t] || {};
-    var present = 0, absent = 0, marked = 0;
+    var present = 0, marked = 0;
     activeWorkers.forEach(function (w) {
       var e = day[w.id]; if (!e || !e.s) return;
       marked++;
-      if (e.s === 'T' || e.s === 'Y') present++; else absent++;
+      if (e.s === 'T' || e.s === 'Y') present++;
     });
     var m = siteMonth('', ym);
     var paidOut = 0;
     db.payments.forEach(function (p) { if (p.date.slice(0, 7) === ym && (p.type === 'avans' || p.type === 'odeme')) paidOut += num(p.amount); });
+    var pend = db.members.filter(function (x) { return x.role === 'pending'; });
 
     var h = '';
+    if (pend.length) {
+      h += '<div class="card notice row between" data-act="users"><span><b>' + pend.length + ' katılım isteği</b> onay bekliyor</span><span class="btn sm">Gör</span></div>';
+    }
     if (!db.workers.length && !db.sites.length) {
-      h += '<div class="card"><h3>Hoş geldiniz 👋</h3><p class="muted">Başlamak için önce bir şantiye, ardından personel ekleyin. Uygulamayı denemek isterseniz örnek veri de yükleyebilirsiniz.</p>' +
-        '<div class="btn-row"><button class="btn" data-act="newsite">Şantiye ekle</button><button class="btn ghost" data-act="demo">Örnek veri</button></div></div>';
+      h += '<div class="card"><h3>Hoş geldiniz 👋</h3><p class="muted">Başlamak için önce bir şantiye, ardından personel ekleyin. Şef ve çalışanlarınızı davet etmek için <b>firma kodunuzu</b> paylaşın.</p>' +
+        '<div class="btn-row"><button class="btn" data-act="newsite">Şantiye ekle</button><button class="btn ghost" data-act="users">Firma kodu</button></div>' +
+        '<button class="btn block ghost" style="margin-top:8px" data-act="demo">Örnek veri yükle</button></div>';
     }
     h += '<div class="stats">' +
       '<div class="stat blue"><div class="l">Bugün çalışan</div><div class="v">' + present + ' / ' + activeWorkers.length + '</div><div class="l">' + (activeWorkers.length - marked) + ' kişi işaretlenmedi</div></div>' +
@@ -312,8 +792,6 @@
       '<button class="btn ghost" data-act="pay">+ Avans / ödeme</button>' +
       '<button class="btn ghost" data-act="worker">+ Personel ekle</button>' +
       '</div></div>';
-
-    // Site overview
     h += '<div class="card"><div class="row between"><h3>Şantiyeler</h3><button class="btn sm ghost" data-act="sites">Tümü</button></div>';
     if (!activeSites.length) h += '<p class="muted">Aktif şantiye yok.</p>';
     activeSites.slice(0, 5).forEach(function (s) {
@@ -322,20 +800,17 @@
       h += '<div class="list-item" data-site="' + s.id + '"><div class="avatar">🏗</div><div class="grow"><div class="bold ellipsis">' + esc(s.name) + '</div><div class="muted">' + cnt + ' personel · bu ay ' + money(sm.total) + '</div></div></div>';
     });
     h += '</div>';
-
-    // Recent
     var recent = [];
-    db.expenses.forEach(function (x) { recent.push({ d: x.date, c: x.created || 0, t: x.cat + (x.desc ? ' – ' + x.desc : ''), s: siteName(x.site), a: -num(x.amount) }); });
-    db.payments.forEach(function (p) { var w = worker(p.worker); recent.push({ d: p.date, c: p.created || 0, t: PAY_TYPES[p.type] + ' · ' + (w ? w.name : '?'), s: p.note || '', a: (p.type === 'prim' || p.type === 'kesinti') ? 0 : -num(p.amount), raw: num(p.amount) }); });
+    db.expenses.forEach(function (x) { recent.push({ d: x.date, c: x.created || 0, t: x.cat + (x.desc ? ' – ' + x.desc : ''), s: siteName(x.site), a: num(x.amount) }); });
+    db.payments.forEach(function (p) { var w = worker(p.worker); recent.push({ d: p.date, c: p.created || 0, t: PAY_TYPES[p.type] + ' · ' + (w ? w.name : '?'), s: p.note || '', a: num(p.amount) }); });
     recent.sort(function (a, b) { return a.d < b.d ? 1 : a.d > b.d ? -1 : b.c - a.c; });
     h += '<div class="card"><h3>Son hareketler</h3>';
     if (!recent.length) h += '<p class="muted">Henüz kayıt yok.</p>';
     recent.slice(0, 6).forEach(function (r) {
-      h += '<div class="list-item"><div class="grow"><div class="ellipsis">' + esc(r.t) + '</div><div class="muted small">' + shortDate(r.d) + (r.s ? ' · ' + esc(r.s) : '') + '</div></div><div class="bold">' + money(r.raw != null ? r.raw : -r.a) + '</div></div>';
+      h += '<div class="list-item"><div class="grow"><div class="ellipsis">' + esc(r.t) + '</div><div class="muted small">' + shortDate(r.d) + (r.s ? ' · ' + esc(r.s) : '') + '</div></div><div class="bold">' + money(r.a) + '</div></div>';
     });
     h += '</div>';
     el.innerHTML = h;
-
     $$('[data-act]', el).forEach(function (b) {
       b.onclick = function () {
         var a = b.dataset.act;
@@ -344,8 +819,9 @@
         else if (a === 'pay') paymentForm();
         else if (a === 'worker') workerForm();
         else if (a === 'sites') go('home', 'sites');
+        else if (a === 'users') go('home', 'users');
         else if (a === 'newsite') siteForm();
-        else if (a === 'demo') { loadDemo(); render(); toast('Örnek veriler yüklendi'); }
+        else if (a === 'demo') importData(buildDemo(), false);
       };
     });
     $$('[data-site]', el).forEach(function (b) { b.onclick = function () { siteDetail(b.dataset.site); }; });
@@ -359,15 +835,15 @@
     var h = '<div class="card">';
     db.sites.slice().sort(function (a, b) { return (a.status === 'closed') - (b.status === 'closed') || byName(a, b); }).forEach(function (s) {
       var cnt = db.workers.filter(function (w) { return w.active && w.site === s.id; }).length;
+      var chiefs = db.members.filter(function (m) { return m.role === 'chief' && (m.sites || []).indexOf(s.id) >= 0; }).map(function (m) { return m.name; });
       var sm = siteMonth(s.id, ym);
       h += '<div class="list-item" data-id="' + s.id + '"><div class="avatar">🏗</div><div class="grow"><div class="row"><span class="bold ellipsis grow">' + esc(s.name) + '</span>' +
         (s.status === 'closed' ? '<span class="chip red">Kapalı</span>' : '<span class="chip green">Aktif</span>') + '</div>' +
-        '<div class="muted ellipsis">' + (s.address ? esc(s.address) + ' · ' : '') + cnt + ' personel · ' + money(sm.total) + '</div></div></div>';
+        '<div class="muted ellipsis">' + cnt + ' personel · ' + money(sm.total) + (chiefs.length ? ' · Şef: ' + esc(chiefs.join(', ')) : '') + '</div></div></div>';
     });
     el.innerHTML = h + '</div>';
     $$('[data-id]', el).forEach(function (b) { b.onclick = function () { siteDetail(b.dataset.id); }; });
   };
-
   function siteForm(id) {
     var s = id ? site(id) : { name: '', address: '', employer: '', start: today(), status: 'active', budget: '', note: '' };
     openSheet(id ? 'Şantiyeyi düzenle' : 'Yeni şantiye',
@@ -383,15 +859,16 @@
         $('[data-save]', b).onclick = function () {
           var v = formVals(b);
           if (!v.name.trim()) { toast('Şantiye adı gerekli'); return; }
-          if (id) Object.assign(s, v); else { v.id = uid(); db.sites.push(v); }
-          save(); closeSheet(); render(); toast('Şantiye kaydedildi');
+          v.name = v.name.trim(); v.budget = v.budget === '' ? '' : num(v.budget);
+          if (id) v.id = id;
+          saveSite(v); closeSheet(); toast('Şantiye kaydedildi');
         };
         if (id) $('[data-del]', b).onclick = function () {
-          confirmBox('"' + s.name + '" silinsin mi? Bu şantiyeye bağlı giderler de silinir; personel kayıtları korunur.', function () {
-            db.sites = db.sites.filter(function (x) { return x.id !== id; });
-            db.expenses = db.expenses.filter(function (x) { return x.site !== id; });
-            db.workers.forEach(function (w) { if (w.site === id) w.site = ''; });
-            save(); render(); toast('Şantiye silindi');
+          confirmBox('"' + s.name + '" silinsin mi? Bu şantiyeye bağlı giderler de silinir; personel ve puantaj kayıtları korunur.', function () {
+            var ops = [['del', dref('sites', id)]];
+            db.expenses.forEach(function (x) { if (x.site === id) ops.push(['del', dref('expenses', x.id)]); });
+            db.workers.forEach(function (w) { if (w.site === id) ops.push(['update', dref('workers', w.id), { site: '' }]); });
+            commitOps(ops).then(function () { toast('Şantiye silindi'); }).catch(fail);
           });
         };
       });
@@ -405,7 +882,7 @@
     var h = '<p class="muted">' + (s.employer ? esc(s.employer) + ' · ' : '') + (s.address ? esc(s.address) : '') + '</p>' +
       '<div class="stats"><div class="stat"><div class="l">Bu ay işçilik</div><div class="v" style="font-size:17px">' + money(sm.labor) + '</div></div>' +
       '<div class="stat"><div class="l">Bu ay gider</div><div class="v" style="font-size:17px">' + money(sm.exp) + '</div></div>' +
-      '<div class="stat"><div class="l">Toplam gider (tüm zamanlar)</div><div class="v" style="font-size:17px">' + money(total) + '</div></div>' +
+      '<div class="stat"><div class="l">Toplam gider</div><div class="v" style="font-size:17px">' + money(total) + '</div></div>' +
       '<div class="stat"><div class="l">Bütçe</div><div class="v" style="font-size:17px">' + (num(s.budget) ? money(num(s.budget)) : '—') + '</div></div></div>' +
       '<h3>Personel (' + ws.length + ')</h3>' +
       (ws.length ? ws.map(function (w) { return '<div class="list-item"><div class="avatar">' + esc(initials(w.name)) + '</div><div class="grow"><div class="bold">' + esc(w.name) + '</div><div class="muted">' + esc(w.role || '') + '</div></div></div>'; }).join('') : '<p class="muted">Bu şantiyeye atanmış personel yok.</p>') +
@@ -416,15 +893,10 @@
       $('[data-rep]', b).onclick = function () { closeSheet(); state.repSite = id; state.repMode = 'sites'; go('reports'); };
     });
   }
-  function formVals(root) {
-    var v = {};
-    $$('input[name],select[name],textarea[name]', root).forEach(function (i) { v[i.name] = i.type === 'checkbox' ? i.checked : i.value; });
-    return v;
-  }
 
   // ---------- WORKERS ----------
   VIEWS.workers = function (el) {
-    fab(function () { workerForm(); });
+    if (isAdmin()) fab(function () { workerForm(); });
     var h = '<input id="wSearch" placeholder="🔍 Personel ara…" value="' + esc(state.wSearch) + '" style="margin-bottom:10px">' +
       seg([['active', 'Aktif'], ['passive', 'Ayrılan'], ['all', 'Tümü']], state.wFilter, 'data-f') + '<div id="wList"></div>';
     el.innerHTML = h;
@@ -433,61 +905,71 @@
       var ws = db.workers.filter(function (w) {
         if (state.wFilter === 'active' && !w.active) return false;
         if (state.wFilter === 'passive' && w.active) return false;
+        if (isChief() && mySites().indexOf(w.site) < 0) return false;
         return !q || (w.name + ' ' + (w.role || '') + ' ' + siteName(w.site)).toLocaleLowerCase('tr-TR').indexOf(q) >= 0;
       }).sort(byName);
-      if (!ws.length) { $('#wList').innerHTML = emptyBox('👷', db.workers.length ? 'Sonuç bulunamadı.' : 'Henüz personel eklenmedi.<br>Sağ alttaki + ile ekleyin.'); return; }
+      if (!ws.length) { $('#wList').innerHTML = emptyBox('👷', db.workers.length ? 'Sonuç bulunamadı.' : (isAdmin() ? 'Henüz personel eklenmedi.<br>Sağ alttaki + ile ekleyin.' : 'Şantiyenizde personel yok.')); return; }
       var ym = thisMonth();
       $('#wList').innerHTML = '<div class="card">' + ws.map(function (w) {
-        var r = workerMonth(w, ym);
-        return '<div class="list-item" data-id="' + w.id + '"><div class="avatar">' + esc(initials(w.name)) + '</div><div class="grow"><div class="row"><span class="bold ellipsis grow">' + esc(w.name) + '</span>' +
-          '<span class="' + (r.balance > 0.004 ? 'neg' : 'pos') + ' small bold">' + money(r.balance) + '</span></div>' +
-          '<div class="muted ellipsis">' + esc(w.role || '—') + ' · ' + esc(siteName(w.site)) + ' · ' + (w.payType === 'monthly' ? 'Aylık ' : 'Yevmiye ') + money(num(w.wage)) + '</div></div></div>';
-      }).join('') + '</div><p class="muted small center">Sağdaki tutar bu ayki kalan alacağıdır.</p>';
+        var right = '';
+        if (canSeeMoney()) { var r = workerMonth(w, ym); right = '<span class="' + (r.balance > 0.004 ? 'neg' : 'pos') + ' small bold">' + money(r.balance) + '</span>'; }
+        var acct = db.members.some(function (m) { return m.worker === w.id; });
+        return '<div class="list-item" data-id="' + w.id + '"><div class="avatar">' + esc(initials(w.name)) + '</div><div class="grow"><div class="row"><span class="bold ellipsis grow">' + esc(w.name) + (acct ? ' <span title="Uygulamayı kullanıyor">📱</span>' : '') + '</span>' + right + '</div>' +
+          '<div class="muted ellipsis">' + esc(w.role || '—') + ' · ' + esc(siteName(w.site)) + (canSeeMoney() ? ' · ' + (w.payType === 'monthly' ? 'Aylık ' : 'Yevmiye ') + money(num(w.wage)) : '') + '</div></div></div>';
+      }).join('') + '</div>' + (canSeeMoney() ? '<p class="muted small" style="text-align:center">Sağdaki tutar bu ayki kalan alacağıdır. 📱 = uygulamayı kullanıyor.</p>' : '');
       $$('[data-id]', $('#wList')).forEach(function (b) { b.onclick = function () { workerDetail(b.dataset.id); }; });
     }
     $('#wSearch').oninput = function () { state.wSearch = this.value; list(); };
     $$('[data-f]', el).forEach(function (b) { b.onclick = function () { state.wFilter = b.dataset.f; render(); }; });
     list();
   };
-
-  function workerForm(id) {
-    var w = id ? worker(id) : { name: '', tc: '', phone: '', role: 'Düz işçi', site: state.attSite || (db.sites[0] && db.sites[0].id) || '', payType: 'daily', wage: '', otRate: '', start: today(), iban: '', note: '', active: true };
+  function workerForm(id, preset) {
+    var w = id ? worker(id) : Object.assign({ name: '', tc: '', phone: '', role: 'Düz işçi', site: state.attSite || (db.sites[0] && db.sites[0].id) || '', payType: 'daily', wage: '', otRate: '', start: today(), iban: '', note: '', active: true }, preset || {});
     openSheet(id ? 'Personeli düzenle' : 'Yeni personel',
       '<label class="f"><span>Ad soyad *</span><input name="name" value="' + esc(w.name) + '"></label>' +
       '<div class="two"><label class="f"><span>Telefon</span><input type="tel" name="phone" value="' + esc(w.phone) + '"></label>' +
       '<label class="f"><span>TC kimlik no</span><input inputmode="numeric" maxlength="11" name="tc" value="' + esc(w.tc) + '"></label></div>' +
       '<div class="two"><label class="f"><span>Görev</span><select name="role">' + ROLES.map(function (r) { return '<option' + (r === w.role ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select></label>' +
-      '<label class="f"><span>Şantiye</span><select name="site"><option value="">—</option>' + siteOptions(w.site, '', true).replace(/^<option value="">.*?<\/option>/, '') + '</select></label></div>' +
+      '<label class="f"><span>Şantiye</span><select name="site"><option value="">—</option>' + siteOptions(w.site, '', true) + '</select></label></div>' +
       '<div class="two"><label class="f"><span>Ücret tipi</span><select name="payType"><option value="daily"' + (w.payType !== 'monthly' ? ' selected' : '') + '>Günlük yevmiye</option><option value="monthly"' + (w.payType === 'monthly' ? ' selected' : '') + '>Aylık maaş</option></select></label>' +
-      '<label class="f"><span>Ücret (' + esc(db.settings.currency) + ') *</span><input type="number" inputmode="decimal" name="wage" value="' + esc(w.wage) + '"></label></div>' +
+      '<label class="f"><span>Ücret (' + esc(db.settings.currency) + ') *</span><input type="number" inputmode="decimal" name="wage" value="' + esc(w.wage || '') + '"></label></div>' +
       '<div class="two"><label class="f"><span>Mesai saat ücreti</span><input type="number" inputmode="decimal" name="otRate" value="' + esc(w.otRate) + '" placeholder="Otomatik"></label>' +
       '<label class="f"><span>İşe giriş</span><input type="date" name="start" value="' + esc(w.start) + '"></label></div>' +
       '<label class="f"><span>IBAN</span><input name="iban" value="' + esc(w.iban) + '" placeholder="TR.."></label>' +
       '<label class="f"><span>Not</span><textarea name="note" rows="2">' + esc(w.note) + '</textarea></label>' +
       '<label class="row" style="margin-bottom:6px"><input type="checkbox" name="active" style="width:auto"' + (w.active ? ' checked' : '') + '> <span>Aktif çalışıyor</span></label>' +
-      '<p class="muted small">Mesai saat ücreti boş bırakılırsa: günlük ücret ÷ ' + db.settings.hours + ' saat × ' + db.settings.otMult + ' olarak hesaplanır.</p>' +
+      '<p class="muted small">Ücret, IBAN ve TC bilgilerini sadece yöneticiler ve personelin kendisi görür. Mesai saat ücreti boş bırakılırsa: günlük ücret ÷ ' + db.settings.hours + ' saat × ' + db.settings.otMult + '.</p>' +
       '<div class="btn-row">' + (id ? '<button class="btn danger" data-del>Sil</button>' : '') + '<button class="btn" data-save>Kaydet</button></div>',
       function (b) {
         $('[data-save]', b).onclick = function () {
           var v = formVals(b);
           if (!v.name.trim()) { toast('Ad soyad gerekli'); return; }
           if (!(num(v.wage) > 0)) { toast('Ücret girin'); return; }
-          if (id) Object.assign(w, v); else { v.id = uid(); db.workers.push(v); }
-          save(); closeSheet(); render(); toast('Personel kaydedildi');
+          v.name = v.name.trim();
+          if (id) v.id = id;
+          var nid = saveWorker(v);
+          closeSheet(); toast('Personel kaydedildi');
+          if (preset && preset.onSaved) preset.onSaved(nid);
         };
         if (id) $('[data-del]', b).onclick = function () {
           confirmBox('"' + w.name + '" ve tüm puantaj / ödeme kayıtları silinsin mi? (Sadece işten ayrıldıysa "Aktif" işaretini kaldırmanız önerilir.)', function () {
-            db.workers = db.workers.filter(function (x) { return x.id !== id; });
-            db.payments = db.payments.filter(function (x) { return x.worker !== id; });
-            Object.keys(db.att).forEach(function (d) { delete db.att[d][id]; if (!Object.keys(db.att[d]).length) delete db.att[d]; });
-            save(); render(); toast('Personel silindi');
+            var ops = [['del', dref('workers', id)], ['del', dref('pay', id)]];
+            Object.keys(S.raw.att).forEach(function (aid) { if (S.raw.att[aid].worker === id) ops.push(['del', dref('att', aid)]); });
+            db.payments.forEach(function (p) { if (p.worker === id) ops.push(['del', dref('payments', p.id)]); });
+            db.members.forEach(function (m) { if (m.worker === id) ops.push(['update', dref('members', m.id), { worker: '' }]); });
+            commitOps(ops).then(function () { toast('Personel silindi'); }).catch(fail);
           });
         };
       });
   }
-
   function workerDetail(id, ym) {
     var w = worker(id); if (!w) return;
+    if (!canSeeMoney()) {
+      openSheet(w.name, '<p>' + esc(w.role || '') + ' · ' + esc(siteName(w.site)) + '</p>' + (w.phone ? '<p class="muted">' + esc(w.phone) + '</p><button class="btn block" data-call>📞 Ara</button>' : ''), function (b) {
+        var c = $('[data-call]', b); if (c) c.onclick = function () { callPhone(w.phone); };
+      });
+      return;
+    }
     ym = ym || thisMonth();
     var r = workerMonth(w, ym);
     var pays = db.payments.filter(function (p) { return p.worker === id && p.date.slice(0, 7) === ym; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
@@ -495,17 +977,7 @@
       '<div class="muted">' + (w.payType === 'monthly' ? 'Aylık maaş ' : 'Günlük yevmiye ') + money(num(w.wage)) + ' · Mesai ' + money(otRate(w)) + '/saat</div></div>' +
       (w.phone ? '<button class="btn sm ghost" data-call>📞</button>' : '') + '</div>' +
       '<div class="datebar"><button class="btn ghost" data-m="-1">‹</button><div class="grow bold" style="text-align:center">' + monthLabel(ym) + '</div><button class="btn ghost" data-m="1">›</button></div>' +
-      '<table class="rep">' +
-      '<tr><td>Tam gün / Yarım gün</td><td>' + r.T + ' / ' + r.Y + '</td></tr>' +
-      '<tr><td>Gelmedi / İzinli / Raporlu / Tatil</td><td>' + r.X + ' / ' + r.I + ' / ' + r.R + ' / ' + r.H + '</td></tr>' +
-      '<tr><td>Ücretli gün</td><td>' + round2(r.paidDays) + '</td></tr>' +
-      '<tr><td>Gün ücreti tutarı</td><td>' + money(r.base) + '</td></tr>' +
-      '<tr><td>Fazla mesai (' + round2(r.otHours) + ' saat)</td><td>' + money(r.ot) + '</td></tr>' +
-      '<tr><td>Prim / Kesinti</td><td>' + money(r.prim) + ' / ' + money(r.kesinti) + '</td></tr>' +
-      '<tr><td class="bold">Hakediş</td><td class="bold">' + money(r.earned) + '</td></tr>' +
-      '<tr><td>Avans + ödenen</td><td>' + money(r.paid) + '</td></tr>' +
-      '<tr><td class="bold">Kalan alacak</td><td class="bold ' + (r.balance > 0.004 ? 'neg' : 'pos') + '">' + money(r.balance) + '</td></tr>' +
-      '</table>' +
+      summaryTable(r) +
       '<h3 style="margin-top:16px">Ödemeler</h3>' +
       (pays.length ? pays.map(function (p) {
         return '<div class="list-item" data-pay="' + p.id + '"><div class="grow"><div>' + PAY_TYPES[p.type] + '</div><div class="muted small">' + shortDate(p.date) + (p.note ? ' · ' + esc(p.note) : '') + '</div></div><div class="bold">' + money(num(p.amount)) + '</div></div>';
@@ -515,25 +987,44 @@
       $$('[data-m]', b).forEach(function (x) { x.onclick = function () { workerDetail(id, addMonths(ym, +x.dataset.m)); }; });
       $('[data-edit]', b).onclick = function () { workerForm(id); };
       $('[data-addpay]', b).onclick = function () { paymentForm(null, id); };
-      if (w.phone) $('[data-call]', b).onclick = function () { if (window.AndroidApp) window.AndroidApp.call(w.phone); else location.href = 'tel:' + w.phone; };
+      if (w.phone) $('[data-call]', b).onclick = function () { callPhone(w.phone); };
       $$('[data-pay]', b).forEach(function (x) { x.onclick = function () { paymentForm(x.dataset.pay); }; });
-      $('[data-share]', b).onclick = function () {
-        shareText(w.name + ' – ' + monthLabel(ym), db.settings.company + '\n' + w.name + ' – ' + monthLabel(ym) + ' hakediş özeti\n' +
-          'Ücretli gün: ' + round2(r.paidDays) + ' (Tam ' + r.T + ', Yarım ' + r.Y + ')\n' +
-          'Fazla mesai: ' + round2(r.otHours) + ' saat = ' + money(r.ot) + '\n' +
-          'Hakediş: ' + money(r.earned) + '\nÖdenen/avans: ' + money(r.paid) + '\nKalan: ' + money(r.balance));
-      };
+      $('[data-share]', b).onclick = function () { shareText(w.name + ' – ' + monthLabel(ym), summaryText(w, ym, r)); };
     });
   }
+  function summaryTable(r) {
+    return '<table class="rep">' +
+      '<tr><td>Tam gün / Yarım gün</td><td>' + r.T + ' / ' + r.Y + '</td></tr>' +
+      '<tr><td>Gelmedi / İzinli / Raporlu / Tatil</td><td>' + r.X + ' / ' + r.I + ' / ' + r.R + ' / ' + r.H + '</td></tr>' +
+      '<tr><td>Ücretli gün</td><td>' + round2(r.paidDays) + '</td></tr>' +
+      '<tr><td>Gün ücreti tutarı</td><td>' + money(r.base) + '</td></tr>' +
+      '<tr><td>Fazla mesai (' + round2(r.otHours) + ' saat)</td><td>' + money(r.ot) + '</td></tr>' +
+      '<tr><td>Prim / Kesinti</td><td>' + money(r.prim) + ' / ' + money(r.kesinti) + '</td></tr>' +
+      '<tr><td class="bold">Hakediş</td><td class="bold">' + money(r.earned) + '</td></tr>' +
+      '<tr><td>Avans + ödenen</td><td>' + money(r.paid) + '</td></tr>' +
+      '<tr><td class="bold">Kalan alacak</td><td class="bold ' + (r.balance > 0.004 ? 'neg' : 'pos') + '">' + money(r.balance) + '</td></tr>' +
+      '</table>';
+  }
+  function summaryText(w, ym, r) {
+    return db.settings.company + '\n' + w.name + ' – ' + monthLabel(ym) + ' hakediş özeti\n' +
+      'Ücretli gün: ' + round2(r.paidDays) + ' (Tam ' + r.T + ', Yarım ' + r.Y + ')\n' +
+      'Fazla mesai: ' + round2(r.otHours) + ' saat = ' + money(r.ot) + '\n' +
+      'Hakediş: ' + money(r.earned) + '\nÖdenen/avans: ' + money(r.paid) + '\nKalan: ' + money(r.balance);
+  }
+  function callPhone(p) { if (window.AndroidApp) window.AndroidApp.call(p); else location.href = 'tel:' + p; }
 
   // ---------- ATTENDANCE ----------
   VIEWS.att = function (el) {
+    if (isChief() && !mySites().length) {
+      el.innerHTML = emptyBox('🏗', 'Size henüz şantiye atanmadı.<br>Yöneticinizden şantiye atamasını isteyin.');
+      return;
+    }
     var h = seg([['day', 'Günlük'], ['month', 'Aylık çizelge']], state.attMode, 'data-mode');
     el.innerHTML = h + '<div id="attBody"></div>';
     $$('[data-mode]', el).forEach(function (b) { b.onclick = function () { state.attMode = b.dataset.mode; render(); }; });
     if (state.attMode === 'day') attDay($('#attBody')); else attMonth($('#attBody'));
   };
-
+  function canMark(siteId) { return isAdmin() || (isChief() && mySites().indexOf(siteId) >= 0); }
   function attWorkers(siteId, date) {
     return db.workers.filter(function (w) {
       var e = date ? getAtt(date, w.id) : null;
@@ -541,16 +1032,19 @@
         if (e && e.site) return e.site === siteId;
         return w.site === siteId && (w.active || e);
       }
+      if (isChief()) {
+        if (e && e.site) return mySites().indexOf(e.site) >= 0;
+        return mySites().indexOf(w.site) >= 0 && w.active;
+      }
       return w.active || e;
     }).sort(byName);
   }
-
   function attDay(el) {
     var d = state.attDate;
     var ws = attWorkers(state.attSite, d);
     var h = '<div class="datebar"><button class="btn ghost" data-d="-1">‹</button><input type="date" id="attDate" value="' + d + '"><button class="btn ghost" data-d="1">›</button></div>' +
       '<div class="muted" style="margin:-6px 0 8px;text-align:center">' + dateLabel(d) + (d === today() ? ' · Bugün' : '') + '</div>' +
-      '<select id="attSite" style="margin-bottom:10px">' + siteOptions(state.attSite, 'Tüm şantiyeler') + '</select>';
+      '<select id="attSite" style="margin-bottom:10px">' + siteOptions(state.attSite, isChief() ? 'Tüm şantiyelerim' : 'Tüm şantiyeler') + '</select>';
     if (!ws.length) {
       el.innerHTML = h + emptyBox('👷', 'Bu şantiyede aktif personel yok.');
     } else {
@@ -569,47 +1063,45 @@
     $('#attDate').onchange = function () { if (this.value) { state.attDate = this.value; render(); } };
     $$('[data-d]', el).forEach(function (b) { b.onclick = function () { state.attDate = addDays(state.attDate, +b.dataset.d); render(); }; });
     $('#attSite').onchange = function () { state.attSite = this.value; render(); };
+    function targetSite(wid) { var cur = getAtt(d, wid); return (cur && cur.site) || state.attSite || (worker(wid).site || ''); }
+    function guard(wid) { var s = targetSite(wid); if (!canMark(s)) { toast('Bu şantiye için yetkiniz yok'); return false; } return true; }
     $$('[data-w]', el).forEach(function (card) {
       var wid = card.dataset.w;
       $$('[data-s]', card).forEach(function (b) {
         b.onclick = function () {
+          if (!guard(wid)) return;
           var cur = getAtt(d, wid);
           var s = (cur && cur.s === b.dataset.s) ? '' : b.dataset.s;
-          setAtt(d, wid, { s: s, site: (cur && cur.site) || state.attSite || (worker(wid).site || '') });
+          setAtt(d, wid, { s: s, site: targetSite(wid) });
           render();
         };
       });
-      $('[data-ot]', card).onchange = function () { setAtt(d, wid, { m: num(this.value) }); };
-      $('[data-note]', card).onchange = function () { setAtt(d, wid, { n: this.value.trim() }); };
+      $('[data-ot]', card).onchange = function () { if (guard(wid)) setAtt(d, wid, { m: num(this.value), site: targetSite(wid) }); };
+      $('[data-note]', card).onchange = function () { if (guard(wid)) setAtt(d, wid, { n: this.value.trim(), site: targetSite(wid) }); };
     });
     $$('[data-all]', el).forEach(function (b) {
       b.onclick = function () {
-        ws.forEach(function (w) { var cur = getAtt(d, w.id); setAtt(d, w.id, { s: b.dataset.all, site: (cur && cur.site) || state.attSite || w.site || '' }); });
+        ws.forEach(function (w) { if (canMark(targetSite(w.id))) setAtt(d, w.id, { s: b.dataset.all, site: targetSite(w.id) }); });
         render(); toast(b.dataset.all ? 'Tümü işaretlendi' : 'Temizlendi');
       };
     });
     var cp = $('[data-copy]', el);
     if (cp) cp.onclick = function () {
       var prev = addDays(d, -1), n = 0;
-      ws.forEach(function (w) { var e = getAtt(prev, w.id); if (e && e.s) { setAtt(d, w.id, { s: e.s, site: e.site }); n++; } });
+      ws.forEach(function (w) { var e = getAtt(prev, w.id); if (e && e.s && canMark(e.site)) { setAtt(d, w.id, { s: e.s, site: e.site }); n++; } });
       render(); toast(n ? n + ' kayıt kopyalandı' : 'Önceki günde kayıt yok');
     };
   }
-
   function attMonth(el) {
     var ym = state.attMonth, n = daysInMonth(ym);
     var ws = db.workers.filter(function (w) {
-      if (state.attSite) {
-        if (w.site === state.attSite && w.active) return true;
-        for (var d = 1; d <= n; d++) { var e = getAtt(ym + '-' + pad(d), w.id); if (e && e.site === state.attSite) return true; }
-        return false;
-      }
-      if (w.active) return true;
-      for (var k = 1; k <= n; k++) if (getAtt(ym + '-' + pad(k), w.id)) return true;
+      var inScope = function (sid) { return state.attSite ? sid === state.attSite : (!isChief() || mySites().indexOf(sid) >= 0); };
+      if (w.active && inScope(w.site)) return true;
+      for (var d = 1; d <= n; d++) { var e = getAtt(ym + '-' + pad(d), w.id); if (e && inScope(e.site)) return true; }
       return false;
     }).sort(byName);
     var h = '<div class="datebar"><button class="btn ghost" data-m="-1">‹</button><input type="month" id="attMonth" value="' + ym + '"><button class="btn ghost" data-m="1">›</button></div>' +
-      '<select id="attSite" style="margin-bottom:10px">' + siteOptions(state.attSite, 'Tüm şantiyeler') + '</select>' +
+      '<select id="attSite" style="margin-bottom:10px">' + siteOptions(state.attSite, isChief() ? 'Tüm şantiyelerim' : 'Tüm şantiyeler') + '</select>' +
       '<div class="legend">' + Object.keys(STATUS).map(function (k) { return '<span style="--c:' + STATUS[k].color + '">' + STATUS[k].short + ' ' + STATUS[k].label + '</span>'; }).join('') + '</div>' +
       '<p class="muted small" style="margin-top:-4px">Hücreye dokunarak durumu değiştirin. Uzun basarak mesai/not girin.</p>';
     if (!ws.length) { el.innerHTML = h + emptyBox('📅', 'Gösterilecek personel yok.'); }
@@ -624,7 +1116,7 @@
           var e = getAtt(ym + '-' + pad(d), w.id);
           var other = e && state.attSite && e.site && e.site !== state.attSite;
           var s = e && e.s && !other ? e.s : '';
-          h += '<td class="' + (s ? 'c ' + s : '') + '" data-w="' + w.id + '" data-day="' + d + '"' + (other ? ' style="background:#f1f5f9" title="Başka şantiye"' : '') + '>' + (s ? STATUS[s].short : (other ? '·' : '')) + (e && num(e.m) && !other ? '<sup>+</sup>' : '') + '</td>';
+          h += '<td class="' + (s ? 'c ' + s : '') + '" data-w="' + w.id + '" data-day="' + d + '"' + (other ? ' style="background:#f1f5f9"' : '') + '>' + (s ? STATUS[s].short : (other ? '·' : '')) + (e && num(e.m) && !other ? '<sup>+</sup>' : '') + '</td>';
         }
         h += '<td class="sum">' + round2(r.paidDays) + '</td><td class="sum">' + round2(r.otHours) + '</td></tr>';
       });
@@ -645,24 +1137,23 @@
         if (longPressed) { longPressed = false; return; }
         var e = getAtt(date, wid);
         if (e && state.attSite && e.site && e.site !== state.attSite) { toast('Bu gün başka şantiyede: ' + siteName(e.site)); return; }
+        var target = (e && e.site) || state.attSite || worker(wid).site || '';
+        if (!canMark(target)) { toast('Bu şantiye için yetkiniz yok'); return; }
         var cur = e && e.s ? e.s : '';
         var next = CYCLE[(CYCLE.indexOf(cur) + 1) % CYCLE.length];
-        setAtt(date, wid, { s: next, site: (e && e.site) || state.attSite || worker(wid).site || '' });
-        var sx = window.scrollX, wrap = $('.grid-wrap'), sl = wrap ? wrap.scrollLeft : 0, sy = window.scrollY;
-        render();
-        var w2 = $('.grid-wrap'); if (w2) w2.scrollLeft = sl; window.scrollTo(sx, sy);
+        setAtt(date, wid, { s: next, site: target });
+        renderKeepScroll();
       });
     });
     var wrap = $('.grid-wrap');
-    if (wrap && ym === thisMonth()) wrap.scrollLeft = Math.max(0, (new Date().getDate() - 6) * 27);
+    if (wrap && ym === thisMonth() && !wrap.dataset.init) { wrap.scrollLeft = Math.max(0, (new Date().getDate() - 6) * 27); wrap.dataset.init = 1; }
   }
-
   function cellEdit(date, wid) {
     var w = worker(wid), e = getAtt(date, wid) || {};
     openSheet(w.name + ' · ' + shortDate(date),
       '<div class="st-group" style="margin-bottom:12px">' + Object.keys(STATUS).map(function (k) { return '<button class="st ' + k + (e.s === k ? ' on' : '') + '" data-s="' + k + '">' + STATUS[k].label + '</button>'; }).join('') + '</div>' +
       '<div class="two"><label class="f"><span>Fazla mesai (saat)</span><input type="number" inputmode="decimal" name="m" value="' + (num(e.m) || '') + '"></label>' +
-      '<label class="f"><span>Şantiye</span><select name="site">' + siteOptions(e.site || w.site || '', '—') + '</select></label></div>' +
+      '<label class="f"><span>Şantiye</span><select name="site">' + siteOptions(e.site || w.site || '', isAdmin() ? '—' : '') + '</select></label></div>' +
       '<label class="f"><span>Not</span><input name="n" value="' + esc(e.n || '') + '"></label>' +
       '<div class="btn-row"><button class="btn ghost" data-clear>Temizle</button><button class="btn" data-save>Kaydet</button></div>',
       function (b) {
@@ -670,26 +1161,35 @@
         $$('[data-s]', b).forEach(function (x) {
           x.onclick = function () { sel = sel === x.dataset.s ? '' : x.dataset.s; $$('[data-s]', b).forEach(function (y) { y.classList.toggle('on', y.dataset.s === sel); }); };
         });
-        $('[data-save]', b).onclick = function () { var v = formVals(b); setAtt(date, wid, { s: sel, m: num(v.m), n: v.n.trim(), site: v.site }); closeSheet(); render(); };
-        $('[data-clear]', b).onclick = function () { setAtt(date, wid, { s: '', m: 0, n: '' }); closeSheet(); render(); };
+        $('[data-save]', b).onclick = function () {
+          var v = formVals(b);
+          if (!canMark(v.site) || (e.site && !canMark(e.site))) { toast('Bu şantiye için yetkiniz yok'); return; }
+          setAtt(date, wid, { s: sel, m: num(v.m), n: v.n.trim(), site: v.site }); closeSheet(); renderKeepScroll();
+        };
+        $('[data-clear]', b).onclick = function () {
+          if (e.site && !canMark(e.site)) { toast('Bu şantiye için yetkiniz yok'); return; }
+          setAtt(date, wid, { s: '', m: 0, n: '' }); closeSheet(); renderKeepScroll();
+        };
       });
   }
 
-  // ---------- MONEY (expenses + payments) ----------
+  // ---------- MONEY ----------
   VIEWS.money = function (el) {
     var ym = state.moneyMonth;
-    var h = seg([['exp', 'Giderler'], ['pay', 'Avans & Ödemeler']], state.moneyMode, 'data-mode') +
+    if (isChief()) state.moneyMode = 'exp';
+    var h = (isAdmin() ? seg([['exp', 'Giderler'], ['pay', 'Avans & Ödemeler']], state.moneyMode, 'data-mode') : '') +
       '<div class="datebar"><button class="btn ghost" data-m="-1">‹</button><input type="month" id="mMonth" value="' + ym + '"><button class="btn ghost" data-m="1">›</button></div>' +
-      '<select id="mSite" style="margin-bottom:10px">' + siteOptions(state.moneySite, 'Tüm şantiyeler') + '</select>';
+      '<select id="mSite" style="margin-bottom:10px">' + siteOptions(state.moneySite, isChief() ? 'Tüm şantiyelerim' : 'Tüm şantiyeler') + '</select>';
     var total = 0, rows = '';
     if (state.moneyMode === 'exp') {
-      fab(function () { expenseForm(); });
+      if (isAdmin() || mySites().length) fab(function () { expenseForm(); });
       var xs = db.expenses.filter(function (x) { return x.date.slice(0, 7) === ym && (!state.moneySite || x.site === state.moneySite); })
         .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (b.created || 0) - (a.created || 0); });
       var byCat = {};
       xs.forEach(function (x) {
         total += num(x.amount); byCat[x.cat] = (byCat[x.cat] || 0) + num(x.amount);
-        rows += '<div class="list-item" data-x="' + x.id + '"><div class="avatar" style="background:#fef3c7;color:#92400e">' + esc(x.cat[0]) + '</div><div class="grow"><div class="ellipsis">' + esc(x.cat) + (x.desc ? ' – ' + esc(x.desc) : '') + '</div><div class="muted small ellipsis">' + shortDate(x.date) + ' · ' + esc(siteName(x.site)) + (x.payMethod ? ' · ' + esc(x.payMethod) : '') + '</div></div><div class="bold">' + money(num(x.amount)) + '</div></div>';
+        var who = x.byName && isAdmin() ? ' · ' + esc(x.byName) : '';
+        rows += '<div class="list-item" data-x="' + x.id + '"><div class="avatar" style="background:#fef3c7;color:#92400e">' + esc((x.cat || '?')[0]) + '</div><div class="grow"><div class="ellipsis">' + esc(x.cat) + (x.desc ? ' – ' + esc(x.desc) : '') + '</div><div class="muted small ellipsis">' + shortDate(x.date) + ' · ' + esc(siteName(x.site)) + (x.payMethod ? ' · ' + esc(x.payMethod) : '') + who + '</div></div><div class="bold">' + money(num(x.amount)) + '</div></div>';
       });
       h += '<div class="stat blue" style="margin-bottom:12px"><div class="l">' + monthLabel(ym) + ' toplam gider</div><div class="v">' + money(total) + '</div></div>';
       var cats = Object.keys(byCat).sort(function (a, b) { return byCat[b] - byCat[a]; });
@@ -725,11 +1225,11 @@
     $$('[data-x]', el).forEach(function (b) { b.onclick = function () { expenseForm(b.dataset.x); }; });
     $$('[data-p]', el).forEach(function (b) { b.onclick = function () { paymentForm(b.dataset.p); }; });
   };
-
   function expenseForm(id) {
-    var x = id ? db.expenses.filter(function (e) { return e.id === id; })[0] : { date: today(), site: state.moneySite || state.attSite || (db.sites[0] && db.sites[0].id) || '', cat: 'Malzeme', amount: '', desc: '', payMethod: 'Nakit', supplier: '' };
-    if (!db.sites.length) { toast('Önce bir şantiye ekleyin'); siteForm(); return; }
-    openSheet(id ? 'Gideri düzenle' : 'Yeni gider',
+    var x = id ? db.expenses.filter(function (e) { return e.id === id; })[0] : { date: today(), site: state.moneySite || state.attSite || (visibleSites()[0] && visibleSites()[0].id) || '', cat: 'Malzeme', amount: '', desc: '', payMethod: 'Nakit', supplier: '' };
+    if (!visibleSites().length) { toast(isAdmin() ? 'Önce bir şantiye ekleyin' : 'Size şantiye atanmamış'); if (isAdmin()) siteForm(); return; }
+    var editable = !id || isAdmin() || x.by === S.user.uid;
+    openSheet(id ? (editable ? 'Gideri düzenle' : 'Gider') : 'Yeni gider',
       '<div class="two"><label class="f"><span>Tarih</span><input type="date" name="date" value="' + esc(x.date) + '"></label>' +
       '<label class="f"><span>Tutar (' + esc(db.settings.currency) + ') *</span><input type="number" inputmode="decimal" name="amount" value="' + esc(x.amount) + '"></label></div>' +
       '<label class="f"><span>Şantiye *</span><select name="site">' + siteOptions(x.site, '', true) + '</select></label>' +
@@ -737,22 +1237,23 @@
       '<label class="f"><span>Ödeme şekli</span><select name="payMethod">' + ['Nakit', 'Kart', 'Havale/EFT', 'Çek', 'Veresiye'].map(function (c) { return '<option' + (c === x.payMethod ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></label></div>' +
       '<label class="f"><span>Firma / tedarikçi</span><input name="supplier" value="' + esc(x.supplier) + '"></label>' +
       '<label class="f"><span>Açıklama</span><input name="desc" value="' + esc(x.desc) + '" placeholder="Örn. 20 torba çimento"></label>' +
-      '<div class="btn-row">' + (id ? '<button class="btn danger" data-del>Sil</button>' : '') + '<button class="btn" data-save>Kaydet</button></div>',
+      (x.byName ? '<p class="muted small">Ekleyen: ' + esc(x.byName) + '</p>' : '') +
+      (editable ? '<div class="btn-row">' + (id ? '<button class="btn danger" data-del>Sil</button>' : '') + '<button class="btn" data-save>Kaydet</button></div>' : '<p class="muted small">Bu gideri sadece ekleyen kişi veya yönetici değiştirebilir.</p>'),
       function (b) {
+        if (!editable) { $$('input,select', b).forEach(function (i) { i.disabled = true; }); return; }
         $('[data-save]', b).onclick = function () {
           var v = formVals(b);
           if (!(num(v.amount) > 0)) { toast('Tutar girin'); return; }
           if (!v.site) { toast('Şantiye seçin'); return; }
           v.amount = num(v.amount);
-          if (id) Object.assign(x, v); else { v.id = uid(); v.created = Date.now(); db.expenses.push(v); }
-          save(); closeSheet(); render(); toast('Gider kaydedildi');
+          if (id) { v = Object.assign({}, x, v); }
+          else { v.created = Date.now(); v.by = S.user.uid; v.byName = S.me.name; }
+          if (id) v.id = id;
+          saveDoc('expenses', v); closeSheet(); toast('Gider kaydedildi');
         };
-        if (id) $('[data-del]', b).onclick = function () {
-          confirmBox('Bu gider silinsin mi?', function () { db.expenses = db.expenses.filter(function (e) { return e.id !== id; }); save(); render(); });
-        };
+        if (id) $('[data-del]', b).onclick = function () { confirmBox('Bu gider silinsin mi?', function () { delDoc('expenses', id); }); };
       });
   }
-
   function paymentForm(id, presetWorker) {
     var p = id ? db.payments.filter(function (e) { return e.id === id; })[0] : { date: today(), worker: presetWorker || '', type: 'avans', amount: '', note: '', method: 'Nakit' };
     if (!db.workers.length) { toast('Önce personel ekleyin'); workerForm(); return; }
@@ -777,12 +1278,10 @@
           if (!(num(v.amount) > 0)) { toast('Tutar girin'); return; }
           v.amount = num(v.amount);
           var w = worker(v.worker); v.site = w ? w.site || '' : '';
-          if (id) Object.assign(p, v); else { v.id = uid(); v.created = Date.now(); db.payments.push(v); }
-          save(); closeSheet(); render(); toast('Kaydedildi');
+          if (id) { v = Object.assign({}, p, v); v.id = id; } else { v.created = Date.now(); }
+          saveDoc('payments', v); closeSheet(); toast('Kaydedildi');
         };
-        if (id) $('[data-del]', b).onclick = function () {
-          confirmBox('Bu ödeme kaydı silinsin mi?', function () { db.payments = db.payments.filter(function (e) { return e.id !== id; }); save(); render(); });
-        };
+        if (id) $('[data-del]', b).onclick = function () { confirmBox('Bu ödeme kaydı silinsin mi?', function () { delDoc('payments', id); }); };
       });
   }
 
@@ -810,7 +1309,6 @@
       };
     });
   };
-
   function workerReport(ym, sid) {
     var ws = db.workers.slice().sort(byName).map(function (w) { return { w: w, r: workerMonth(w, ym, sid) }; })
       .filter(function (x) { var r = x.r; return r.paidDays || r.otHours || r.paid || r.prim || r.kesinti || r.X || r.I || r.R || r.H || (x.w.active && (!sid || x.w.site === sid)); });
@@ -833,7 +1331,6 @@
         : emptyBox('📊', 'Bu ay için kayıt yok.'));
     return { html: html, rows: rows, text: text };
   }
-
   function siteReport(ym, sid) {
     var list = sid ? db.sites.filter(function (s) { return s.id === sid; }) : db.sites.slice().sort(byName);
     var rows = [['Şantiye', 'Yevmiye (gün)', 'Mesai (saat)', 'İşçilik', 'Gider', 'Toplam maliyet']];
@@ -850,15 +1347,15 @@
       var cats = Object.keys(m.byCat);
       if (sid && cats.length) {
         detail += '<div class="card"><h3>Gider dağılımı</h3><table class="rep">' + cats.sort(function (a, b) { return m.byCat[b] - m.byCat[a]; }).map(function (c) { return '<tr><td>' + esc(c) + '</td><td>' + money(m.byCat[c]) + '</td></tr>'; }).join('') + '</table></div>';
-        if (num(s.budget)) {
-          var spentAll = 0;
-          db.expenses.forEach(function (x) { if (x.site === s.id) spentAll += num(x.amount); });
-          db.workers.forEach(function (w) {
-            Object.keys(db.att).forEach(function (d) { var e = db.att[d][w.id]; if (e && e.site === s.id && e.s) spentAll += dayRate(w) * unitFor(w, e.s) + otRate(w) * num(e.m); });
-          });
-          var pct = Math.min(100, spentAll / num(s.budget) * 100);
-          detail += '<div class="card"><h3>Bütçe kullanımı (tüm zamanlar)</h3><div class="row between small"><span>' + money(spentAll) + ' / ' + money(num(s.budget)) + '</span><span class="bold">%' + pct.toFixed(0) + '</span></div><div style="height:8px;background:#e2e8f0;border-radius:4px;margin-top:6px"><div style="height:8px;border-radius:4px;background:' + (pct > 90 ? 'var(--bad)' : 'var(--ok)') + ';width:' + pct.toFixed(1) + '%"></div></div></div>';
-        }
+      }
+      if (sid && num(s.budget)) {
+        var spentAll = 0;
+        db.expenses.forEach(function (x) { if (x.site === s.id) spentAll += num(x.amount); });
+        db.workers.forEach(function (w) {
+          Object.keys(db.att).forEach(function (d) { var e = db.att[d][w.id]; if (e && e.site === s.id && e.s) spentAll += dayRate(w) * unitFor(w, e.s) + otRate(w) * num(e.m); });
+        });
+        var pct = Math.min(100, spentAll / num(s.budget) * 100);
+        detail += '<div class="card"><h3>Bütçe kullanımı (tüm zamanlar)</h3><div class="row between small"><span>' + money(spentAll) + ' / ' + money(num(s.budget)) + '</span><span class="bold">%' + pct.toFixed(0) + '</span></div><div style="height:8px;background:#e2e8f0;border-radius:4px;margin-top:6px"><div style="height:8px;border-radius:4px;background:' + (pct > 90 ? 'var(--bad)' : 'var(--ok)') + ';width:' + pct.toFixed(1) + '%"></div></div></div>';
       }
     });
     rows.push(['TOPLAM', csvNum(tot.days), '', csvNum(tot.labor), csvNum(tot.exp), csvNum(tot.total)]);
@@ -871,11 +1368,140 @@
     return { html: html, rows: rows, text: text };
   }
 
-  // ---------- SETTINGS ----------
+  // ---------- WORKER: Puantajım ----------
+  VIEWS.me = function (el) {
+    var wid = S.me.worker, w = wid ? worker(wid) : null;
+    if (!wid) { el.innerHTML = '<div class="card"><h3>Merhaba ' + esc(S.me.name) + '</h3><p class="muted">Yöneticiniz hesabınızı henüz personel kaydınızla eşleştirmedi. Eşleştirildiğinde çalıştığınız günler ve hakedişiniz burada görünecek.</p></div>'; return; }
+    if (!w) { el.innerHTML = '<div class="empty"><div class="spinner"></div>Yükleniyor…</div>'; return; }
+    var ym = state.meMonth, r = workerMonth(w, ym), n = daysInMonth(ym);
+    var first = (parseYmd(ym + '-01').getDay() + 6) % 7; // Pazartesi başlangıç
+    var cal = '<div class="cal">' + ['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz'].map(function (d) { return '<div class="cal-h">' + d + '</div>'; }).join('');
+    for (var i = 0; i < first; i++) cal += '<div></div>';
+    for (var d = 1; d <= n; d++) {
+      var date = ym + '-' + pad(d), e = getAtt(date, wid);
+      cal += '<div class="cal-d ' + (e && e.s ? 'c ' + e.s : '') + (date === today() ? ' today' : '') + '" data-date="' + date + '"><b>' + d + '</b>' + (e && e.s ? '<span>' + STATUS[e.s].short + '</span>' : '') + (e && num(e.m) ? '<i>+' + round2(num(e.m)) + '</i>' : '') + '</div>';
+    }
+    cal += '</div>';
+    var pays = db.payments.filter(function (p) { return p.date.slice(0, 7) === ym; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    el.innerHTML = '<div class="card row"><div class="avatar">' + esc(initials(w.name)) + '</div><div class="grow"><div class="bold">' + esc(w.name) + '</div><div class="muted small">' + esc(w.role || '') + ' · ' + esc(siteName(w.site)) + '</div></div></div>' +
+      '<div class="datebar"><button class="btn ghost" data-m="-1">‹</button><div class="grow bold" style="text-align:center">' + monthLabel(ym) + '</div><button class="btn ghost" data-m="1">›</button></div>' +
+      '<div class="stats"><div class="stat blue"><div class="l">Ücretli gün</div><div class="v">' + round2(r.paidDays) + '</div><div class="l">+' + round2(r.otHours) + ' saat mesai</div></div>' +
+      '<div class="stat"><div class="l">Kalan alacağım</div><div class="v" style="font-size:18px">' + money(r.balance) + '</div><div class="l">Hakediş ' + money(r.earned) + '</div></div></div>' +
+      '<div class="card">' + cal + '<div class="legend" style="margin-bottom:0">' + Object.keys(STATUS).map(function (k) { return '<span style="--c:' + STATUS[k].color + '">' + STATUS[k].label + '</span>'; }).join('') + '</div></div>' +
+      '<div class="card"><h3>Hakediş özeti</h3>' + summaryTable(r) + '</div>' +
+      '<div class="card"><h3>Aldığım ödemeler</h3>' + (pays.length ? pays.map(function (p) {
+        return '<div class="list-item"><div class="grow"><div>' + PAY_TYPES[p.type] + '</div><div class="muted small">' + shortDate(p.date) + (p.note ? ' · ' + esc(p.note) : '') + '</div></div><div class="bold">' + money(num(p.amount)) + '</div></div>';
+      }).join('') : '<p class="muted">Bu ay ödeme kaydı yok.</p>') + '</div>' +
+      '<button class="btn block ghost" data-share>Özeti paylaş</button><p class="muted small" style="text-align:center">Kayıtlarda hata varsa şantiye şefinize veya yöneticinize bildirin.</p>';
+    $$('[data-m]', el).forEach(function (b) { b.onclick = function () { state.meMonth = addMonths(state.meMonth, +b.dataset.m); render(); }; });
+    $('[data-share]', el).onclick = function () { shareText(w.name + ' – ' + monthLabel(ym), summaryText(w, ym, r)); };
+    $$('[data-date]', el).forEach(function (c) {
+      c.onclick = function () { var e = getAtt(c.dataset.date, wid); if (e) toast(shortDate(c.dataset.date) + ': ' + (e.s ? STATUS[e.s].label : '') + (num(e.m) ? ' · ' + e.m + ' sa mesai' : '') + (e.n ? ' · ' + e.n : '') + ' · ' + siteName(e.site)); };
+    });
+  };
+
+  // ---------- USERS (yönetici) ----------
+  VIEWS.users = function (el) {
+    var code = (S.firm && S.firm.code) || '—';
+    var pend = db.members.filter(function (m) { return m.role === 'pending'; }).sort(byName);
+    var others = db.members.filter(function (m) { return m.role !== 'pending'; }).sort(function (a, b) { return ['admin', 'chief', 'worker'].indexOf(a.role) - ['admin', 'chief', 'worker'].indexOf(b.role) || byName(a, b); });
+    var h = '<div class="card center"><div class="muted">Firma kodu</div><div class="code">' + esc(code) + '</div><p class="muted small">Şef ve çalışanlarınız uygulamayı indirip <b>"Firmaya katıl"</b> ekranında bu kodu girer. İstekleri aşağıda onaylarsınız.</p>' +
+      '<button class="btn block" data-share>Kodu paylaş (WhatsApp vb.)</button></div>';
+    h += '<div class="card"><h3>Onay bekleyenler (' + pend.length + ')</h3>' + (pend.length ? pend.map(function (m) {
+      return '<div class="list-item" data-uid="' + m.id + '"><div class="avatar" style="background:#fef3c7;color:#92400e">' + esc(initials(m.name)) + '</div><div class="grow"><div class="bold">' + esc(m.name) + '</div><div class="muted small">' + fmtPhone(m.phone) + ' · ' + (m.want === 'chief' ? 'Şef olarak' : 'Çalışan olarak') + ' katılmak istiyor</div></div><span class="btn sm">İncele</span></div>';
+    }).join('') : '<p class="muted">Bekleyen istek yok.</p>') + '</div>';
+    h += '<div class="card"><h3>Kullanıcılar (' + others.length + ')</h3>' + others.map(function (m) {
+      var extra = m.role === 'chief' ? ((m.sites || []).map(siteName).join(', ') || 'şantiye atanmadı') : m.role === 'worker' ? (m.worker && worker(m.worker) ? '→ ' + worker(m.worker).name : 'personel eşleşmedi') : '';
+      var owner = S.firm && S.firm.owner === m.id;
+      return '<div class="list-item" data-uid="' + m.id + '"><div class="avatar">' + esc(initials(m.name)) + '</div><div class="grow"><div class="row"><span class="bold ellipsis grow">' + esc(m.name) + (m.id === S.user.uid ? ' (siz)' : '') + '</span><span class="chip ' + (m.role === 'admin' ? 'amber' : m.role === 'chief' ? 'green' : '') + '">' + ROLE_LABEL[m.role] + (owner ? ' ★' : '') + '</span></div><div class="muted small ellipsis">' + fmtPhone(m.phone) + (extra ? ' · ' + esc(extra) : '') + '</div></div></div>';
+    }).join('') + '</div>';
+    el.innerHTML = h;
+    $('[data-share]', el).onclick = function () {
+      shareText('AK Puantaj firma kodu', (S.firm ? S.firm.name : '') + ' firmasına AK Puantaj uygulamasından katılmak için:\n1) Uygulamayı açın, "Firmaya katıl" deyin\n2) Firma kodu: ' + code + '\n3) Telefon numaranız ve bir şifre ile kayıt olun');
+    };
+    $$('[data-uid]', el).forEach(function (b) { b.onclick = function () { memberForm(b.dataset.uid); }; });
+  };
+  function memberForm(muid) {
+    var m = db.members.filter(function (x) { return x.id === muid; })[0]; if (!m) return;
+    var owner = S.firm && S.firm.owner === muid, self = muid === S.user.uid;
+    var pending = m.role === 'pending';
+    var curRole = pending ? (m.want === 'chief' ? 'chief' : 'worker') : m.role;
+    // otomatik eşleşme önerisi: aynı telefonlu personel
+    var suggested = m.worker || (db.workers.filter(function (w) { return normPhone(w.phone) === m.phone; })[0] || {}).id || '';
+    openSheet(m.name,
+      '<p class="muted">' + fmtPhone(m.phone) + (pending ? ' · katılım isteği' : '') + '</p>' +
+      (owner ? '<p class="notice card small">Firmanın kurucusu. Yetkisi değiştirilemez.</p>' :
+      '<label class="f"><span>Görevi / yetkisi</span><select name="role"><option value="worker"' + (curRole === 'worker' ? ' selected' : '') + '>Çalışan — sadece kendi puantajını görür</option><option value="chief"' + (curRole === 'chief' ? ' selected' : '') + '>Şantiye şefi — atandığı şantiyelerin puantajını girer</option><option value="admin"' + (curRole === 'admin' ? ' selected' : '') + '>Yönetici — her şeyi görür ve yönetir</option></select></label>' +
+      '<div data-for="chief"><div class="muted small" style="margin-bottom:4px">Sorumlu olduğu şantiyeler</div>' + (db.sites.length ? db.sites.slice().sort(byName).map(function (s) {
+        return '<label class="row check"><input type="checkbox" data-multi="1" name="sites" value="' + s.id + '"' + ((m.sites || []).indexOf(s.id) >= 0 ? ' checked' : '') + '> ' + esc(s.name) + '</label>';
+      }).join('') : '<p class="muted small">Önce şantiye ekleyin.</p>') + '</div>' +
+      '<div data-for="worker"><label class="f"><span>Personel kaydı (puantajı buna göre görür)</span><select name="worker">' + workerOptions(suggested, false, '— Eşleştirilmedi —') + '<option value="__new">+ Yeni personel kaydı oluştur</option></select></label></div>') +
+      '<div class="btn-row">' + (pending ? '<button class="btn danger" data-reject>Reddet</button><button class="btn" data-save>Onayla</button>' : (owner ? '' : '<button class="btn" data-save>Kaydet</button>')) + '</div>' +
+      (!pending && !self ? '<div class="btn-row"><button class="btn ghost sm" data-reset>Şifre sıfırla</button>' + (owner ? '' : '<button class="btn danger sm" data-remove>Firmadan çıkar</button>') + '</div>' : ''),
+      function (b) {
+        var rs = $('[name=role]', b);
+        function toggle() { if (!rs) return; $$('[data-for]', b).forEach(function (x) { x.classList.toggle('hidden', x.dataset.for !== rs.value); }); }
+        if (rs) { rs.onchange = toggle; toggle(); }
+        var save = $('[data-save]', b);
+        if (save) save.onclick = function () {
+          var v = formVals(b);
+          var upd = { role: v.role, sites: v.role === 'chief' ? (v.sites || []) : [], worker: v.role === 'worker' ? (v.worker || '') : (v.worker && v.worker !== '__new' ? v.worker : (m.worker || '')) };
+          if (v.role === 'chief' && !upd.sites.length) { toast('En az bir şantiye seçin'); return; }
+          function commit() {
+            FB.updateDoc(dref('members', muid), upd).then(function () { toast(pending ? 'Onaylandı' : 'Kaydedildi'); }).catch(fail);
+            closeSheet();
+          }
+          if (v.role === 'worker' && v.worker === '__new') {
+            workerForm(null, { name: m.name, phone: fmtPhone(m.phone), onSaved: function (nid) { upd.worker = nid; FB.updateDoc(dref('members', muid), upd).then(function () { toast('Onaylandı ve personel kaydı oluşturuldu'); }).catch(fail); } });
+            return;
+          }
+          commit();
+        };
+        var rej = $('[data-reject]', b);
+        if (rej) rej.onclick = function () { confirmBox(m.name + ' adlı kişinin katılım isteği reddedilsin mi?', function () { delDoc('members', muid); }, 'Reddet'); };
+        var rm = $('[data-remove]', b);
+        if (rm) rm.onclick = function () { confirmBox(m.name + ' firmadan çıkarılsın mı? Uygulamaya artık giremez. (Personel kaydı ve puantajı silinmez.)', function () { delDoc('members', muid); }, 'Çıkar'); };
+        var rs2 = $('[data-reset]', b);
+        if (rs2) rs2.onclick = function () {
+          confirmBox(m.name + ' için şifre sıfırlansın mı? Kişi aynı numarayla "Firmaya katıl" diyerek yeni şifre belirler, siz tekrar onaylarsınız.', function () {
+            var b2 = FB.writeBatch(FB.db);
+            b2.delete(FB.doc(FB.db, 'phones', m.phone));
+            b2.delete(dref('members', muid));
+            b2.commit().then(function () { toast('Sıfırlandı. Kişi aynı numarayla yeniden kayıt olabilir.'); }).catch(fail);
+          }, 'Sıfırla');
+        };
+      });
+  }
+
+  // ---------- ACCOUNT ----------
+  VIEWS.account = function (el) {
+    el.innerHTML = '<div class="card row"><div class="avatar">' + esc(initials(S.me.name)) + '</div><div class="grow"><div class="bold">' + esc(S.me.name) + '</div><div class="muted small">' + fmtPhone(S.phone) + ' · ' + ROLE_LABEL[role()] + '</div><div class="muted small">' + esc(db.settings.company) + '</div></div></div>' +
+      (isChief() ? '<div class="card"><h3>Şantiyelerim</h3>' + (mySites().map(function (id) { return '<div class="list-item">🏗 ' + esc(siteName(id)) + '</div>'; }).join('') || '<p class="muted">Atanmış şantiye yok.</p>') + '</div>' : '') +
+      '<div class="card"><h3>Şifre değiştir</h3>' + pwField('old', 'Mevcut şifre') + pwField('pw1', 'Yeni şifre', 'En az 6 karakter') + pwField('pw2', 'Yeni şifre (tekrar)') + '<button class="btn block" data-pw>Şifreyi değiştir</button></div>' +
+      '<button class="btn block danger" data-out>Çıkış yap</button><p class="muted small" style="text-align:center">AK Puantaj v' + VERSION + '</p>';
+    bindEyes(el);
+    $('[data-out]', el).onclick = function () { confirmBox('Çıkış yapılsın mı?', logout, 'Çıkış yap'); };
+    $('[data-pw]', el).onclick = function () {
+      var v = formVals(el), btn = this;
+      if (v.pw1.length < 6) { toast('Yeni şifre en az 6 karakter olmalı'); return; }
+      if (v.pw1 !== v.pw2) { toast('Yeni şifreler aynı değil'); return; }
+      busy(btn, true);
+      var u = FB.auth.currentUser;
+      FB.reauthenticateWithCredential(u, FB.EmailAuthProvider.credential(u.email, v.old)).then(function () { return FB.updatePassword(u, v.pw1); })
+        .then(function () { busy(btn, false); toast('Şifre değiştirildi'); $$('input', el).forEach(function (i) { i.value = ''; }); })
+        .catch(function (e) { busy(btn, false); toast(e.code && e.code.indexOf('auth/') === 0 && e.code !== 'auth/weak-password' && e.code !== 'auth/network-request-failed' ? 'Mevcut şifre hatalı' : errMsg(e)); });
+    };
+  };
+
+  // ---------- SETTINGS (yönetici) ----------
   VIEWS.settings = function (el) {
     var s = db.settings;
-    var attDays = Object.keys(db.att).length;
-    el.innerHTML = '<div class="card"><h3>Firma ve hesaplama</h3>' +
+    var pend = db.members.filter(function (m) { return m.role === 'pending'; }).length;
+    el.innerHTML =
+      '<div class="card"><div class="menu-item" data-a="users"><div class="mi">👥</div><div class="grow">Kullanıcılar ve firma kodu</div>' + (pend ? '<span class="chip amber">' + pend + ' bekliyor</span>' : '') + '</div>' +
+      '<div class="menu-item" data-a="sites"><div class="mi">🏗</div><div class="grow">Şantiyeleri yönet</div></div>' +
+      '<div class="menu-item" data-a="account"><div class="mi">👤</div><div class="grow">Hesabım / şifre / çıkış</div></div></div>' +
+      '<div class="card"><h3>Firma ve hesaplama</h3>' +
       '<label class="f"><span>Firma adı</span><input name="company" value="' + esc(s.company) + '"></label>' +
       '<div class="two"><label class="f"><span>Para birimi</span><input name="currency" value="' + esc(s.currency) + '"></label>' +
       '<label class="f"><span>Günlük çalışma saati</span><input type="number" inputmode="decimal" name="hours" value="' + esc(s.hours) + '"></label></div>' +
@@ -884,66 +1510,73 @@
       '<label class="row" style="margin-bottom:8px"><input type="checkbox" name="paidWeekendDaily" style="width:auto"' + (s.paidWeekendDaily ? ' checked' : '') + '> <span>Yevmiyelilerde "Tatil" günü ücretli sayılsın</span></label>' +
       '<p class="muted small">Aylık maaşlılarda Tam, İzinli ve Tatil günleri ücretli; Gelmedi ve Raporlu günler ücretten düşülür. Yarım gün 0,5 sayılır.</p>' +
       '<button class="btn block" data-save>Kaydet</button></div>' +
-      '<div class="card"><h3>Yedekleme</h3><p class="muted">Veriler yalnızca bu telefonda saklanır. Telefon değiştirirken veya düzenli olarak yedek alın.</p>' +
+      '<div class="card"><h3>Yedekleme</h3><p class="muted">Veriler bulutta saklanır ve tüm telefonlarda eşitlenir. İsterseniz ayrıca dosya olarak yedek alabilirsiniz.</p>' +
       '<div class="menu-item" data-a="export"><div class="mi">⬇</div><div class="grow">Yedek al (.json)</div></div>' +
       '<div class="menu-item" data-a="import"><div class="mi">⬆</div><div class="grow">Yedekten geri yükle</div></div>' +
-      '<div class="menu-item" data-a="sites"><div class="mi">🏗</div><div class="grow">Şantiyeleri yönet</div></div>' +
       '<div class="menu-item" data-a="demo"><div class="mi">★</div><div class="grow">Örnek veri yükle</div></div>' +
-      '<div class="menu-item" data-a="wipe" style="color:var(--bad)"><div class="mi" style="background:#fee2e2;color:var(--bad)">✕</div><div class="grow">Tüm verileri sil</div></div></div>' +
-      '<p class="muted small center" style="text-align:center">' + db.sites.length + ' şantiye · ' + db.workers.length + ' personel · ' + attDays + ' gün puantaj · ' + db.expenses.length + ' gider · ' + db.payments.length + ' ödeme<br>AK Puantaj v1.1</p>';
+      '<div class="menu-item" data-a="wipe" style="color:var(--bad)"><div class="mi" style="background:#fee2e2;color:var(--bad)">✕</div><div class="grow">Tüm puantaj ve finans verilerini sil</div></div></div>' +
+      '<p class="muted small" style="text-align:center">' + db.sites.length + ' şantiye · ' + db.workers.length + ' personel · ' + Object.keys(S.raw.att).length + ' puantaj kaydı · ' + db.expenses.length + ' gider · ' + db.payments.length + ' ödeme<br>AK Puantaj v' + VERSION + '</p>';
     $('[data-save]', el).onclick = function () {
       var v = formVals(el);
-      db.settings = Object.assign(db.settings, { company: v.company.trim() || 'Firmam', currency: v.currency.trim() || '₺', hours: num(v.hours) || 8, otMult: num(v.otMult) || 1.5, monthDiv: num(v.monthDiv) || 30, paidWeekendDaily: !!v.paidWeekendDaily });
-      save(); toast('Ayarlar kaydedildi'); render();
+      var st = { currency: v.currency.trim() || '₺', hours: num(v.hours) || 8, otMult: num(v.otMult) || 1.5, monthDiv: num(v.monthDiv) || 30, paidWeekendDaily: !!v.paidWeekendDaily };
+      FB.updateDoc(fref(), { name: v.company.trim() || 'Firmam', settings: st }).then(function () { toast('Ayarlar kaydedildi'); }).catch(fail);
     };
     $$('[data-a]', el).forEach(function (b) {
       b.onclick = function () {
         var a = b.dataset.a;
-        if (a === 'export') saveFile('ak-puantaj-yedek-' + today() + '.json', 'application/json', JSON.stringify(db));
+        if (a === 'export') saveFile('ak-puantaj-yedek-' + today() + '.json', 'application/json', JSON.stringify(exportData()));
         else if (a === 'import') importBackup();
         else if (a === 'sites') go('home', 'sites');
-        else if (a === 'demo') confirmBox('Mevcut verilere örnek şantiye, personel ve puantaj kayıtları eklenecek.', function () { loadDemo(); render(); toast('Örnek veriler yüklendi'); }, 'Yükle');
-        else if (a === 'wipe') confirmBox('TÜM veriler kalıcı olarak silinecek. Önce yedek almanız önerilir.', function () { db = emptyDb(); save(); go('home'); toast('Veriler silindi'); }, 'Hepsini sil');
+        else if (a === 'users') go('home', 'users');
+        else if (a === 'account') go('home', 'account');
+        else if (a === 'demo') confirmBox('Firmaya örnek şantiye, personel ve puantaj kayıtları eklenecek.', function () { importData(buildDemo(), false); }, 'Yükle');
+        else if (a === 'wipe') confirmBox('Tüm şantiye, personel, puantaj, gider ve ödeme kayıtları HERKES için kalıcı olarak silinecek. Önce yedek almanız önerilir.', function () { importData({ sites: [], workers: [] }, true); }, 'Hepsini sil');
       };
     });
   };
 
   // ---------- Demo data ----------
-  function loadDemo() {
+  function buildDemo() {
+    var d0 = { sites: [], workers: [], att: {}, payments: [], expenses: [] };
     var s1 = { id: uid(), name: 'Merkez Konut Projesi', employer: 'Yıldız Yapı', address: 'Ataşehir / İstanbul', start: addDays(today(), -60), status: 'active', budget: 2500000, note: '' };
     var s2 = { id: uid(), name: 'Sanayi Deposu', employer: 'Demir Lojistik', address: 'Gebze / Kocaeli', start: addDays(today(), -30), status: 'active', budget: 900000, note: '' };
-    db.sites.push(s1, s2);
+    d0.sites.push(s1, s2);
     var people = [['Ahmet Yılmaz', 'Usta', s1, 'daily', 2200], ['Mehmet Kaya', 'Kalfa', s1, 'daily', 1700], ['Ali Demir', 'Düz işçi', s1, 'daily', 1300],
       ['Hasan Çelik', 'Operatör', s2, 'monthly', 42000], ['Mustafa Şahin', 'Düz işçi', s2, 'daily', 1300], ['Emre Aydın', 'Formen', s1, 'monthly', 55000]];
     var ws = people.map(function (p, i) {
       var w = { id: uid(), name: p[0], role: p[1], site: p[2].id, payType: p[3], wage: p[4], otRate: '', phone: '0555 000 00 ' + pad(i + 10), tc: '', iban: '', start: addDays(today(), -60), note: '', active: true };
-      db.workers.push(w); return w;
+      d0.workers.push(w); return w;
     });
     var start = parseYmd(thisMonth() + '-01'), end = parseYmd(today());
     for (var d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
       var ds = ymd(d), wd = d.getDay();
+      d0.att[ds] = {};
       ws.forEach(function (w, i) {
         var r = (d.getDate() * 7 + i * 13) % 20;
         var s = wd === 0 ? 'H' : r === 0 ? 'X' : r === 1 ? 'Y' : r === 2 && i === 2 ? 'R' : 'T';
-        setAtt(ds, w.id, { s: s, m: (s === 'T' && r > 16) ? 2 : 0, site: w.site });
+        d0.att[ds][w.id] = { s: s, m: (s === 'T' && r > 16) ? 2 : 0, site: w.site };
       });
     }
     var ym = thisMonth();
-    db.payments.push({ id: uid(), worker: ws[0].id, type: 'avans', amount: 5000, date: ym + '-05', note: 'Kira için', method: 'Nakit', site: s1.id, created: 1 });
-    db.payments.push({ id: uid(), worker: ws[2].id, type: 'avans', amount: 2000, date: ym + '-08', note: '', method: 'Nakit', site: s1.id, created: 2 });
-    db.payments.push({ id: uid(), worker: ws[3].id, type: 'prim', amount: 3000, date: ym + '-10', note: 'Performans', method: 'Havale/EFT', site: s2.id, created: 3 });
+    d0.payments.push({ id: uid(), worker: ws[0].id, type: 'avans', amount: 5000, date: ym + '-05', note: 'Kira için', method: 'Nakit', site: s1.id, created: 1 });
+    d0.payments.push({ id: uid(), worker: ws[2].id, type: 'avans', amount: 2000, date: ym + '-08', note: '', method: 'Nakit', site: s1.id, created: 2 });
+    d0.payments.push({ id: uid(), worker: ws[3].id, type: 'prim', amount: 3000, date: ym + '-10', note: 'Performans', method: 'Havale/EFT', site: s2.id, created: 3 });
     [['Malzeme', 18500, 'Çimento ve demir', s1], ['Yemek', 4200, 'Öğle yemekleri', s1], ['Yakıt', 6300, 'İş makinesi mazot', s2], ['Ekipman', 3500, 'Kalıp malzemesi', s1], ['Ulaşım', 2400, 'Servis', s2]].forEach(function (e, i) {
-      db.expenses.push({ id: uid(), date: ym + '-' + pad(Math.min(2 + i * 3, new Date().getDate())), site: e[3].id, cat: e[0], amount: e[1], desc: e[2], payMethod: 'Nakit', supplier: '', created: i });
+      d0.expenses.push({ id: uid(), date: ym + '-' + pad(Math.min(2 + i * 3, new Date().getDate())), site: e[3].id, cat: e[0], amount: e[1], desc: e[2], payMethod: 'Nakit', supplier: '', created: i, by: S.user.uid, byName: S.me.name });
     });
-    if (db.settings.company === 'Firmam') db.settings.company = 'AK İnşaat';
-    save();
+    return d0;
   }
 
   // ---------- Boot ----------
-  load();
-  $$('#tabbar button').forEach(function (b) { b.onclick = function () { go(b.dataset.tab); }; });
   $('#backBtn').onclick = function () { window.appBack(); };
   $('#sheetClose').onclick = closeSheet;
   $('.sheet-backdrop').onclick = closeSheet;
-  go('home');
+  if (!FB || !CFG.firebase || !CFG.firebase.apiKey) { showSetupNeeded(); return; }
+  loading('Bağlanıyor…');
+  FB.onAuthStateChanged(FB.auth, function (u) {
+    if (S.registering) return;
+    if (u && S.user && u.uid === S.user.uid && S.ready) return;
+    boot(u);
+  });
+  window.__AKP = { S: S, db: function () { return db; } }; // test/teşhis için
 })();

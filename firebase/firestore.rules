@@ -1,0 +1,115 @@
+rules_version = '2';
+
+// AK Puantaj — Firestore güvenlik kuralları
+// Roller: admin (yönetici), chief (şantiye şefi), worker (çalışan), pending (onay bekliyor)
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function memberPath(fid) { return /databases/$(database)/documents/firms/$(fid)/members/$(request.auth.uid); }
+    function isMember(fid) { return signedIn() && exists(memberPath(fid)); }
+    function me(fid) { return get(memberPath(fid)).data; }
+    function role(fid) { return isMember(fid) ? me(fid).role : ''; }
+    function isAdmin(fid) { return role(fid) == 'admin'; }
+    function isChief(fid) { return role(fid) == 'chief'; }
+    function isWorker(fid) { return role(fid) == 'worker'; }
+    function isApproved(fid) { return role(fid) in ['admin', 'chief', 'worker']; }
+    function chiefHas(fid, site) { return isChief(fid) && site in me(fid).sites; }
+    function myWorker(fid) { return me(fid).worker; }
+
+    // Telefon → giriş e-postası eşlemesi (girişten önce okunur)
+    match /phones/{phone} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow update: if signedIn() && resource.data.uid == request.auth.uid
+                    && request.resource.data.uid == request.auth.uid;
+      allow delete: if signedIn() && (resource.data.uid == request.auth.uid
+                    || (resource.data.firm is string && resource.data.firm != '' && isAdmin(resource.data.firm)));
+    }
+
+    // Kullanıcının kendi profili (hangi firmaya bağlı)
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Firma katılım kodları
+    match /codes/{code} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && getAfter(/databases/$(database)/documents/firms/$(request.resource.data.firm)).data.owner == request.auth.uid;
+      allow delete: if signedIn() && isAdmin(resource.data.firm);
+    }
+
+    match /firms/{fid} {
+      allow get: if isMember(fid);
+      allow create: if signedIn() && request.resource.data.owner == request.auth.uid;
+      allow update: if isAdmin(fid) && request.resource.data.owner == resource.data.owner;
+
+      match /members/{uid} {
+        allow get: if signedIn() && (request.auth.uid == uid || isAdmin(fid));
+        allow list: if isAdmin(fid);
+        // Katılım: kendi kaydını "pending" olarak açar; firma sahibi kendini admin yapar
+        allow create: if signedIn() && request.auth.uid == uid && (
+          request.resource.data.role == 'pending'
+          || (request.resource.data.role == 'admin'
+              && getAfter(/databases/$(database)/documents/firms/$(fid)).data.owner == request.auth.uid));
+        allow update: if isAdmin(fid)
+          // firma sahibinin yetkisi kimse tarafından düşürülemez
+          && (uid != get(/databases/$(database)/documents/firms/$(fid)).data.owner || request.resource.data.role == 'admin')
+          || (signedIn() && request.auth.uid == uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']));
+        allow delete: if (isAdmin(fid) && uid != get(/databases/$(database)/documents/firms/$(fid)).data.owner)
+          || (signedIn() && request.auth.uid == uid && resource.data.role != 'admin');
+      }
+
+      match /sites/{id} {
+        allow read: if isApproved(fid);
+        allow write: if isAdmin(fid);
+      }
+
+      // Personel temel bilgileri (ücret YOK)
+      match /workers/{id} {
+        allow get: if isAdmin(fid) || isChief(fid) || (isWorker(fid) && myWorker(fid) == id);
+        allow list: if isAdmin(fid) || isChief(fid);
+        allow write: if isAdmin(fid);
+      }
+
+      // Ücret / IBAN / TC: sadece yönetici ve personelin kendisi
+      match /pay/{id} {
+        allow get: if isAdmin(fid) || (isWorker(fid) && myWorker(fid) == id);
+        allow list: if isAdmin(fid);
+        allow write: if isAdmin(fid);
+      }
+
+      // Puantaj: belge = personel + ay + şantiye  (id: worker_YYYY-MM_site)
+      match /att/{id} {
+        allow read: if isAdmin(fid)
+          || chiefHas(fid, resource.data.site)
+          || (isWorker(fid) && resource.data.worker == myWorker(fid));
+        allow create: if isAdmin(fid) || chiefHas(fid, request.resource.data.site);
+        allow update: if isAdmin(fid)
+          || (chiefHas(fid, resource.data.site)
+              && request.resource.data.site == resource.data.site
+              && request.resource.data.worker == resource.data.worker
+              && request.resource.data.ym == resource.data.ym);
+        allow delete: if isAdmin(fid) || chiefHas(fid, resource.data.site);
+      }
+
+      match /payments/{id} {
+        allow read: if isAdmin(fid) || (isWorker(fid) && resource.data.worker == myWorker(fid));
+        allow write: if isAdmin(fid);
+      }
+
+      // Giderler: yönetici hepsi; şef sadece kendi şantiyeleri
+      match /expenses/{id} {
+        allow read: if isAdmin(fid) || chiefHas(fid, resource.data.site);
+        allow create: if isAdmin(fid) || chiefHas(fid, request.resource.data.site);
+        allow update, delete: if isAdmin(fid)
+          || (chiefHas(fid, resource.data.site) && resource.data.by == request.auth.uid
+              && (request.method == 'delete' || request.resource.data.site == resource.data.site));
+      }
+    }
+  }
+}
