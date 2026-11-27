@@ -181,3 +181,9 @@ label.check input { width: auto; margin: 0 6px 0 0; }
 .cal-d.c.T { background: var(--ok); } .cal-d.c.Y { background: var(--half); } .cal-d.c.X { background: var(--bad); }
 .cal-d.c.I { background: var(--leave); } .cal-d.c.R { background: var(--sick); } .cal-d.c.H { background: var(--off); }
 .cal-d.today { outline: 2px solid var(--accent); }
+
+/* v2.1: personel şantiyeler arası */
+.section-h { margin: 18px 2px 8px; display: flex; flex-direction: column; gap: 2px; }
+.card.other { background: #f8fafc; }
+select.site-sel { margin-top: 8px; padding: 7px 10px; font-size: 13.5px; background: #eff6ff; border-color: #bfdbfe; }
+table.grid td.oth { background: #f1f5f9; color: #94a3b8; }

@@ -85,8 +85,8 @@ service cloud.firestore {
 
       // Puantaj: belge = personel + ay + şantiye  (id: worker_YYYY-MM_site)
       match /att/{id} {
-        allow read: if isAdmin(fid)
-          || chiefHas(fid, resource.data.site)
+        // Şef tüm şantiyelerin puantajını GÖREBİLİR (personel başka şantiyede mi diye), ama sadece kendi şantiyelerine yazabilir
+        allow read: if isAdmin(fid) || isChief(fid)
           || (isWorker(fid) && resource.data.worker == myWorker(fid));
         allow create: if isAdmin(fid) || chiefHas(fid, request.resource.data.site);
         allow update: if isAdmin(fid)
