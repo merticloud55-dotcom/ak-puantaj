@@ -1,6 +1,6 @@
 # AK Puantaj
 
-Şantiyeler için puantaj, personel ve maliyet takibi yapan Android uygulaması. İnternet gerektirmez, tüm veriler telefonda saklanır.
+Şantiyeler için puantaj, personel ve maliyet takibi yapan Android uygulaması. İnternet gerektirmez, tüm veriler telefonda saklanır. Android 5.0 ve üzerinde çalışır, Android 16 (API 36) hedeflidir.
 
 **Hazır APK:** [`dist/AK-Puantaj.apk`](dist/AK-Puantaj.apk). Telefona indirip kurun. İlk kurulumda "Bilinmeyen kaynaklardan yüklemeye izin ver" seçeneğini açmanız gerekir.
 
@@ -27,7 +27,7 @@
 
 ## Derleme
 ```bash
-sudo apt-get install android-sdk-platform-23 aapt zipalign apksigner dalvik-exchange openjdk-17-jdk
+sudo apt-get install android-sdk-platform-23 aapt zipalign apksigner dalvik-exchange openjdk-17-jdk curl
 ./build.sh   # çıktı: dist/AK-Puantaj.apk
 ```
 İmza anahtarı (`release.keystore`) ilk derlemede oluşturulur ve git'e eklenmez. Güncellemelerin eskisinin üzerine kurulabilmesi için aynı anahtarı saklayın.

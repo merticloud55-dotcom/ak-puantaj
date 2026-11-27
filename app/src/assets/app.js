@@ -890,7 +890,7 @@
       '<div class="menu-item" data-a="sites"><div class="mi">🏗</div><div class="grow">Şantiyeleri yönet</div></div>' +
       '<div class="menu-item" data-a="demo"><div class="mi">★</div><div class="grow">Örnek veri yükle</div></div>' +
       '<div class="menu-item" data-a="wipe" style="color:var(--bad)"><div class="mi" style="background:#fee2e2;color:var(--bad)">✕</div><div class="grow">Tüm verileri sil</div></div></div>' +
-      '<p class="muted small center" style="text-align:center">' + db.sites.length + ' şantiye · ' + db.workers.length + ' personel · ' + attDays + ' gün puantaj · ' + db.expenses.length + ' gider · ' + db.payments.length + ' ödeme<br>AK Puantaj v1.0</p>';
+      '<p class="muted small center" style="text-align:center">' + db.sites.length + ' şantiye · ' + db.workers.length + ' personel · ' + attDays + ' gün puantaj · ' + db.expenses.length + ' gider · ' + db.payments.length + ' ödeme<br>AK Puantaj v1.1</p>';
     $('[data-save]', el).onclick = function () {
       var v = formVals(el);
       db.settings = Object.assign(db.settings, { company: v.company.trim() || 'Firmam', currency: v.currency.trim() || '₺', hours: num(v.hours) || 8, otMult: num(v.otMult) || 1.5, monthDiv: num(v.monthDiv) || 30, paidWeekendDaily: !!v.paidWeekendDaily });

@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 # AK Puantaj APK derleme betiği (Android SDK Gradle'sız, doğrudan araçlarla)
-# Gerekenler (Ubuntu/Debian): apt-get install android-sdk-platform-23 aapt zipalign apksigner dalvik-exchange openjdk-17-jdk
+# Gerekenler (Ubuntu/Debian): apt-get install android-sdk-platform-23 aapt zipalign apksigner dalvik-exchange openjdk-17-jdk curl
 set -euo pipefail
 cd "$(dirname "$0")"
+# Kaynak (res) derlemesi için platform jar'ı (aapt), Java derlemesi için güncel API jar'ı
 ANDROID_JAR=${ANDROID_JAR:-/usr/lib/android-sdk/platforms/android-23/android.jar}
+# Android 16 (API 36) sınıfları: Maven Central'dan org.robolectric:android-all:16-robolectric-13921718
+COMPILE_JAR=${COMPILE_JAR:-/opt/android-all/android-all-36.jar}
+if [ ! -f "$COMPILE_JAR" ]; then
+  mkdir -p "$(dirname "$COMPILE_JAR")"
+  curl -fL -o "$COMPILE_JAR" https://repo1.maven.org/maven2/org/robolectric/android-all/16-robolectric-13921718/android-all-16-robolectric-13921718.jar
+fi
 SRC=app/src
 OUT=build
 KEYSTORE=${KEYSTORE:-release.keystore}
@@ -14,8 +21,11 @@ aapt package -f -m -J "$OUT/gen" -M "$SRC/AndroidManifest.xml" -S "$SRC/res" -I 
   -F "$OUT/app.unsigned.apk" -A "$SRC/assets"
 
 echo "2) Java derleniyor"
-javac -source 8 -target 8 -nowarn -encoding UTF-8 -bootclasspath "$ANDROID_JAR" -classpath "$ANDROID_JAR" \
-  -d "$OUT/classes" $(find "$SRC/java" "$OUT/gen" -name '*.java') 2>&1 | grep -v "warning: \[options\]" | grep -v "^[0-9] warning" || true
+CP="$COMPILE_JAR:$ANDROID_JAR"   # önce yeni API (android-all), java.* için android.jar
+if ! javac -source 8 -target 8 -nowarn -Xlint:-options -encoding UTF-8 -bootclasspath "$CP" -classpath "$CP" \
+  -d "$OUT/classes" $(find "$SRC/java" "$OUT/gen" -name '*.java') > "$OUT/javac.log" 2>&1; then
+  cat "$OUT/javac.log"; exit 1
+fi
 
 echo "3) DEX oluşturuluyor"
 dalvik-exchange --dex --min-sdk-version=21 --output="$OUT/classes.dex" "$OUT/classes"

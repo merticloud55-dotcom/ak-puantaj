@@ -3,17 +3,28 @@ package com.akpuantaj.app;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.LinearLayout;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -22,22 +33,63 @@ import java.io.OutputStream;
 public class MainActivity extends Activity {
     private static final int REQ_SAVE = 11;
     private static final int REQ_OPEN = 12;
+    private static final int PRIMARY = 0xFF1E3A8A;
+
     private WebView web;
+    private View statusBg;
+    private LinearLayout root;
     private String pendingContent;
+    private Object backCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setupEdgeToEdge();
+
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.WHITE);
+
+        statusBg = new View(this);
+        statusBg.setBackgroundColor(PRIMARY);
+        root.addView(statusBg, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0));
+
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
         s.setAllowFileAccess(true);
+        s.setAllowContentAccess(false);
+        s.setTextZoom(100);
         web.setWebViewClient(new WebViewClient());
         web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
-        setContentView(web);
+        root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int top, bottom, left, right;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                    top = bars.top; left = bars.left; right = bars.right;
+                    bottom = Math.max(bars.bottom, ime.bottom);
+                } else {
+                    top = insets.getSystemWindowInsetTop();
+                    bottom = insets.getSystemWindowInsetBottom();
+                    left = insets.getSystemWindowInsetLeft();
+                    right = insets.getSystemWindowInsetRight();
+                }
+                ViewGroup.LayoutParams lp = statusBg.getLayoutParams();
+                if (lp.height != top) { lp.height = top; statusBg.setLayoutParams(lp); }
+                v.setPadding(left, 0, right, bottom);
+                return insets;
+            }
+        });
+        setContentView(root);
+        registerBack();
+
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState);
         } else {
@@ -45,19 +97,74 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Draws behind system bars on every Android version, so layout is the same as Android 15+ (enforced edge-to-edge). */
+    @SuppressWarnings("deprecation")
+    private void setupEdgeToEdge() {
+        Window w = getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+        } else {
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            w.getDecorView().setSystemUiVisibility(flags);
+        }
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Build.VERSION.SDK_INT >= 26 ? Color.TRANSPARENT : Color.BLACK);
+        if (Build.VERSION.SDK_INT >= 29) w.setNavigationBarContrastEnforced(false);
+        if (Build.VERSION.SDK_INT >= 30) {
+            final WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                // white status-bar icons (on blue), dark navigation icons (on white)
+                c.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+            }
+        }
+    }
+
+    /** Android 13+ (and required on Android 16 targets): back gesture goes through OnBackInvokedDispatcher. */
+    private void registerBack() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            OnBackInvokedCallback cb = new OnBackInvokedCallback() {
+                @Override
+                public void onBackInvoked() { handleBack(); }
+            };
+            backCallback = cb;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        handleBack();
+    }
+
+    private void handleBack() {
+        web.evaluateJavascript("window.appBack ? window.appBack() : false", new ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String value) {
+                if (!"true".equals(value)) {
+                    // leave app to background instead of destroying it
+                    moveTaskToBack(true);
+                }
+            }
+        });
+    }
+
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         web.saveState(outState);
-    }
-
-    @Override
-    public void onBackPressed() {
-        web.evaluateJavascript("window.appBack ? window.appBack() : false", new android.webkit.ValueCallback<String>() {
-            @Override public void onReceiveValue(String value) {
-                if (!"true".equals(value)) finish();
-            }
-        });
     }
 
     private void toast(String msg) {
@@ -74,7 +181,7 @@ public class MainActivity extends Activity {
         Uri uri = data.getData();
         try {
             if (requestCode == REQ_SAVE && pendingContent != null) {
-                OutputStream os = getContentResolver().openOutputStream(uri);
+                OutputStream os = getContentResolver().openOutputStream(uri, "wt");
                 os.write(pendingContent.getBytes("UTF-8"));
                 os.close();
                 pendingContent = null;
@@ -86,8 +193,7 @@ public class MainActivity extends Activity {
                 int n;
                 while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
                 is.close();
-                String text = bos.toString("UTF-8");
-                String quoted = org.json.JSONObject.quote(text);
+                String quoted = org.json.JSONObject.quote(bos.toString("UTF-8"));
                 web.evaluateJavascript("window.onFileImported(" + quoted + ")", null);
             }
         } catch (Exception e) {
@@ -141,8 +247,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void call(final String phone) {
             runOnUiThread(new Runnable() { @Override public void run() {
-                Intent i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone));
-                startActivity(i);
+                startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone)));
             }});
         }
     }
