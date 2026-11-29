@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.2';
+  var VERSION = '2.3';
   var DEFAULT_SETTINGS = { currency: '₺', hours: 8, otMult: 1.5, monthDiv: 30, paidWeekendDaily: false };
   var ROLE_LABEL = { admin: 'Yönetici', chief: 'Şantiye şefi', worker: 'Çalışan', pending: 'Onay bekliyor' };
   var FB = window.FB;
@@ -1348,6 +1348,108 @@
       });
   }
 
+  // ---------- PDF (web / iPhone): jsPDF ile gerçek PDF dosyası ----------
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      var s = document.createElement('script'); s.src = src; s.onload = res;
+      s.onerror = function () { s.remove(); rej(new Error('yüklenemedi: ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  function pdfLibs() {
+    var p = window.jspdf ? Promise.resolve() : loadScript('pdf/jspdf.umd.min.js');
+    return p.then(function () { return window.AKP_PDF_FONTS ? null : loadScript('pdf/fonts.js'); });
+  }
+  // o = { title, sub, cols: [[başlık, genişlik mm, 'l'|'r']], body: [[...]], foot: [...], summary: [[etiket, değer]], sign: bool }
+  function buildPdf(o) {
+    var doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' }), F = window.AKP_PDF_FONTS;
+    doc.addFileToVFS('ws-r.ttf', F.r); doc.addFont('ws-r.ttf', 'WS', 'normal');
+    doc.addFileToVFS('ws-b.ttf', F.b); doc.addFont('ws-b.ttf', 'WS', 'bold');
+    var M = 14, W = 210 - 2 * M, PH = 297, y = M, RH = 7;
+    function font(b, size, rgb) { doc.setFont('WS', b ? 'bold' : 'normal'); doc.setFontSize(size); doc.setTextColor.apply(doc, rgb || [15, 23, 42]); }
+    function fit(t, w) {
+      t = String(t == null ? '' : t);
+      if (doc.getTextWidth(t) <= w) return t;
+      while (t.length > 1 && doc.getTextWidth(t + '…') > w) t = t.slice(0, -1);
+      return t + '…';
+    }
+    function row(cells, opt) {
+      opt = opt || {};
+      if (opt.fill) { doc.setFillColor.apply(doc, opt.fill); doc.rect(M, y, W, RH, 'F'); }
+      font(opt.bold, opt.size || 8.5, opt.color);
+      var x = M;
+      o.cols.forEach(function (c, i) {
+        var t = fit(cells[i], c[1] - 3);
+        if (c[2] === 'r') doc.text(t, x + c[1] - 1.5, y + RH - 2.3, { align: 'right' });
+        else doc.text(t, x + 1.5, y + RH - 2.3);
+        x += c[1];
+      });
+      y += RH;
+    }
+    function head() { row(o.cols.map(function (c) { return c[0]; }), { fill: [30, 58, 138], bold: true, color: [255, 255, 255] }); }
+    // Başlık
+    font(true, 16); doc.text(fit(db.settings.company || 'AK Puantaj', W - 45), M, y + 5);
+    var now = new Date();
+    font(false, 8.5, [100, 116, 139]); doc.text('Oluşturma: ' + shortDate(today()) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()), M + W, y + 5, { align: 'right' });
+    y += 12; font(true, 12.5); doc.text(o.title, M, y);
+    y += 6; font(false, 10, [71, 85, 105]); doc.text(o.sub, M, y);
+    y += 4; doc.setDrawColor(30, 58, 138); doc.setLineWidth(0.6); doc.line(M, y, M + W, y); y += 5;
+    if (o.summary && o.summary.length) {
+      var bw = W / o.summary.length;
+      o.summary.forEach(function (s, i) {
+        var x = M + i * bw;
+        doc.setFillColor(i === 0 ? 30 : 241, i === 0 ? 58 : 245, i === 0 ? 138 : 249); doc.roundedRect(x, y, bw - 3, 15, 2, 2, 'F');
+        font(false, 8.5, i === 0 ? [219, 234, 254] : [100, 116, 139]); doc.text(s[0], x + 3, y + 5.5);
+        font(true, 12, i === 0 ? [255, 255, 255] : [15, 23, 42]); doc.text(fit(s[1], bw - 8), x + 3, y + 12);
+      });
+      y += 21;
+    }
+    head();
+    o.body.forEach(function (r, i) {
+      if (y + RH > PH - 18) { doc.addPage(); y = M; head(); }
+      row(r, { fill: i % 2 ? [241, 245, 249] : null });
+    });
+    if (o.foot) {
+      if (y + RH > PH - 18) { doc.addPage(); y = M; head(); }
+      doc.setDrawColor(30, 58, 138); doc.setLineWidth(0.4); doc.line(M, y, M + W, y);
+      row(o.foot, { bold: true, fill: [219, 234, 254] });
+    }
+    if (o.note) { y += 4; font(false, 8, [100, 116, 139]); doc.splitTextToSize(o.note, W).forEach(function (l) { if (y > PH - 18) { doc.addPage(); y = M; } y += 4; doc.text(l, M, y); }); }
+    if (o.sign) {
+      if (y + 30 > PH - 18) { doc.addPage(); y = M; }
+      y += 18; font(false, 9, [71, 85, 105]); doc.setDrawColor(148, 163, 184); doc.setLineWidth(0.3);
+      [['Hazırlayan', M], ['Onaylayan', M + W / 2 + 5]].forEach(function (s) {
+        doc.line(s[1], y, s[1] + W / 2 - 5, y); doc.text(s[0] + ' (ad, imza)', s[1], y + 5);
+      });
+    }
+    var n = doc.getNumberOfPages();
+    for (var p = 1; p <= n; p++) {
+      doc.setPage(p); font(false, 7.5, [148, 163, 184]);
+      doc.text('AK Puantaj', M, PH - 8); doc.text('Sayfa ' + p + ' / ' + n, M + W, PH - 8, { align: 'right' });
+    }
+    return doc.output('blob');
+  }
+  function makePdf(o, fname) {
+    if (!o.body.length) { toast('Bu ay için kayıt yok'); return; }
+    toast('PDF hazırlanıyor…');
+    pdfLibs().then(function () { pdfReady(buildPdf(o), fname + '.pdf'); })
+      .catch(function (e) { console.error(e); toast('PDF oluşturulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.'); });
+  }
+  function pdfReady(blob, fname) {
+    var url = URL.createObjectURL(blob), file = null;
+    try { file = new File([blob], fname, { type: 'application/pdf' }); } catch (e) {}
+    var canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+    openSheet('PDF hazır', '<div class="list-item"><div class="avatar">📄</div><div class="grow"><div class="bold ellipsis">' + esc(fname) + '</div><div class="muted small">' + Math.max(1, Math.round(blob.size / 1024)) + ' KB</div></div></div>' +
+      (canShare ? '<button class="btn block" data-sh style="margin-top:10px">Paylaş / Dosyalara kaydet</button>' : '') +
+      '<a class="btn block' + (canShare ? ' ghost' : '') + '" style="margin-top:8px;display:block;text-align:center;text-decoration:none" href="' + url + '" target="_blank" rel="noopener" download="' + esc(fname) + '">PDF\'i aç</a>' +
+      '<p class="muted small">WhatsApp ile göndermek ya da Dosyalar\'a kaydetmek için "Paylaş"a basın.</p>', function (b) {
+      var sh = $('[data-sh]', b);
+      if (sh) sh.onclick = function () {
+        navigator.share({ files: [file], title: fname }).catch(function (e) { if (!e || e.name !== 'AbortError') toast('Paylaşılamadı, "PDF\'i aç" ile deneyin'); });
+      };
+    });
+  }
+
   // ---------- REPORTS ----------
   VIEWS.reports = function (el) {
     var ym = state.repMonth, sid = state.repSite;
@@ -1366,7 +1468,10 @@
     var fname = (state.repMode === 'workers' ? 'hakedis_' : 'maliyet_') + ym + (sid ? '_' + siteName(sid).replace(/[^\wğüşöçıİĞÜŞÖÇ]+/g, '_') : '');
     $$('[data-a]', $('#topActions')).forEach(function (b) {
       b.onclick = function () {
-        if (b.dataset.a === 'print') printPage(fname);
+        if (b.dataset.a === 'print') {
+          if (window.AndroidApp) printPage(fname);
+          else makePdf(Object.assign({ sub: monthLabel(ym) + (sid ? ' · ' + siteName(sid) : ' · Tüm şantiyeler') }, report.pdf), fname);
+        }
         else if (b.dataset.a === 'csv') saveFile(fname + '.csv', 'text/csv', csv(report.rows));
         else shareText(fname, report.text);
       };
@@ -1378,8 +1483,10 @@
     var tot = { days: 0, ot: 0, earned: 0, paid: 0, bal: 0 };
     var rows = [['Personel', 'Görev', 'Ücret tipi', 'Ücret', 'Tam', 'Yarım', 'Gelmedi', 'İzinli', 'Raporlu', 'Tatil', 'Ücretli gün', 'Mesai saat', 'Gün tutarı', 'Mesai tutarı', 'Prim', 'Kesinti', 'Hakediş', 'Avans', 'Ödenen', 'Kalan', 'IBAN']];
     var text = db.settings.company + ' – ' + monthLabel(ym) + ' hakediş' + (sid ? ' (' + siteName(sid) + ')' : '') + '\n\n';
+    var pb = [];
     var body = ws.map(function (x) {
       var w = x.w, r = x.r;
+      pb.push([w.name + (w.role ? ' (' + w.role + ')' : ''), fmtN(r.paidDays), r.otHours ? fmtN(r.otHours) : '–', money(r.earned), r.avans ? money(r.avans) : '–', r.odeme ? money(r.odeme) : '–', money(r.balance)]);
       tot.days += r.paidDays; tot.ot += r.otHours; tot.earned += r.earned; tot.paid += r.paid; tot.bal += r.balance;
       rows.push([w.name, w.role || '', w.payType === 'monthly' ? 'Aylık' : 'Günlük', csvNum(num(w.wage)), r.T, r.Y, r.X, r.I, r.R, r.H, csvNum(r.paidDays), csvNum(r.otHours), csvNum(r.base), csvNum(r.ot), csvNum(r.prim), csvNum(r.kesinti), csvNum(r.earned), csvNum(r.avans), csvNum(r.odeme), csvNum(r.balance), w.iban || '']);
       text += '• ' + w.name + ': ' + round2(r.paidDays) + ' gün' + (r.otHours ? ' + ' + round2(r.otHours) + ' sa mesai' : '') + ' → ' + money(r.earned) + ' | ödenen ' + money(r.paid) + ' | kalan ' + money(r.balance) + '\n';
@@ -1392,19 +1499,26 @@
       (ws.length ? '<div class="card" style="padding:8px 10px"><table class="rep"><thead><tr><th>Personel</th><th>Gün</th><th>Hakediş</th><th>Ödenen</th><th>Kalan</th></tr></thead><tbody>' + body +
         '</tbody><tfoot><tr><td>Toplam</td><td>' + round2(tot.days) + '</td><td>' + money(tot.earned) + '</td><td>' + money(tot.paid) + '</td><td>' + money(tot.bal) + '</td></tr></tfoot></table></div><p class="muted small no-print">Satıra dokunarak personel detayını açın. Üstteki simgelerle PDF / Excel (CSV) alabilir veya paylaşabilirsiniz.</p>'
         : emptyBox('📊', 'Bu ay için kayıt yok.'));
-    return { html: html, rows: rows, text: text };
+    var tav = 0, tod = 0; ws.forEach(function (x) { tav += x.r.avans; tod += x.r.odeme; });
+    var pdf = { title: 'Personel hakediş raporu', sign: true,
+      cols: [['Personel', 56, 'l'], ['Gün', 14, 'r'], ['Mesai sa', 16, 'r'], ['Hakediş', 26, 'r'], ['Avans', 23, 'r'], ['Ödeme', 23, 'r'], ['Kalan', 24, 'r']],
+      body: pb, foot: ['Toplam (' + ws.length + ' kişi)', fmtN(tot.days), tot.ot ? fmtN(tot.ot) : '–', money(tot.earned), money(tav), money(tod), money(tot.bal)],
+      summary: [['Toplam hakediş', money(tot.earned)], ['Ödenen', money(tot.paid)], ['Kalan ödenecek', money(tot.bal)]],
+      note: 'Hakediş = gün tutarı + mesai + prim - kesinti. Kalan = hakediş - avans - ödeme.' };
+    return { html: html, rows: rows, text: text, pdf: pdf };
   }
   function siteReport(ym, sid) {
     var list = sid ? db.sites.filter(function (s) { return s.id === sid; }) : db.sites.slice().sort(byName);
     var rows = [['Şantiye', 'Yevmiye (gün)', 'Mesai (saat)', 'İşçilik', 'Gider', 'Toplam maliyet']];
     var tot = { labor: 0, exp: 0, total: 0, days: 0 };
     var text = db.settings.company + ' – ' + monthLabel(ym) + ' şantiye maliyetleri\n\n';
-    var body = '', detail = '';
+    var body = '', detail = '', pb = [];
     list.forEach(function (s) {
       var m = siteMonth(s.id, ym);
       if (!m.total && s.status === 'closed') return;
       tot.labor += m.labor; tot.exp += m.exp; tot.total += m.total; tot.days += m.days;
       rows.push([s.name, csvNum(m.days), csvNum(m.ot), csvNum(m.labor), csvNum(m.exp), csvNum(m.total)]);
+      pb.push([s.name, fmtN(m.days), money(m.labor), money(m.exp), money(m.total)]);
       text += '• ' + s.name + ': işçilik ' + money(m.labor) + ' + gider ' + money(m.exp) + ' = ' + money(m.total) + '\n';
       body += '<tr><td><div class="bold">' + esc(s.name) + '</div><div class="muted small">' + round2(m.days) + ' yevmiye</div></td><td>' + money(m.labor) + '</td><td>' + money(m.exp) + '</td><td class="bold">' + money(m.total) + '</td></tr>';
       var cats = Object.keys(m.byCat);
@@ -1428,7 +1542,11 @@
       (body ? '<div class="card" style="padding:8px 10px"><table class="rep"><thead><tr><th>Şantiye</th><th>İşçilik</th><th>Gider</th><th>Toplam</th></tr></thead><tbody>' + body + '</tbody>' +
         (list.length > 1 ? '<tfoot><tr><td>Toplam</td><td>' + money(tot.labor) + '</td><td>' + money(tot.exp) + '</td><td>' + money(tot.total) + '</td></tr></tfoot>' : '') + '</table></div>' + detail
         : emptyBox('🏗', 'Bu ay için kayıt yok.'));
-    return { html: html, rows: rows, text: text };
+    var pdf = { title: 'Şantiye maliyet raporu',
+      cols: [['Şantiye', 62, 'l'], ['Yevmiye', 20, 'r'], ['İşçilik', 33, 'r'], ['Gider', 33, 'r'], ['Toplam', 34, 'r']],
+      body: pb, foot: ['Toplam', fmtN(tot.days), money(tot.labor), money(tot.exp), money(tot.total)],
+      summary: [['Toplam maliyet', money(tot.total)], ['İşçilik', money(tot.labor)], ['Gider', money(tot.exp)]] };
+    return { html: html, rows: rows, text: text, pdf: pdf };
   }
 
   // ---------- WORKER: Puantajım ----------
