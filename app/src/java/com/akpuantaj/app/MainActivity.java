@@ -35,7 +35,7 @@ import java.io.OutputStream;
 public class MainActivity extends Activity {
     private static final int REQ_SAVE = 11;
     private static final int REQ_OPEN = 12;
-    private static final int PRIMARY = 0xFF1E3A8A;
+    private static final int PRIMARY = 0xFF0E1116; // v2.4 koyu tema
     // Uygulama dosyaları güvenli (https) bir adresten sunulur; Firebase oturumu ve çevrimdışı önbellek bunu gerektirir
     private static final String HOST = "appassets.androidplatform.net";
     private static final String START_URL = "https://" + HOST + "/assets/index.html";
@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(0xFF12161C);
 
         statusBg = new View(this);
         statusBg.setBackgroundColor(PRIMARY);
@@ -202,7 +202,6 @@ public class MainActivity extends Activity {
             int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-            if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             w.getDecorView().setSystemUiVisibility(flags);
         }
         w.setStatusBarColor(Color.TRANSPARENT);
@@ -211,8 +210,8 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) {
             final WindowInsetsController c = w.getInsetsController();
             if (c != null) {
-                // white status-bar icons (on blue), dark navigation icons (on white)
-                c.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                // koyu tema: durum ve gezinme çubuğunda beyaz simgeler
+                c.setSystemBarsAppearance(0,
                         WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
             }
         }

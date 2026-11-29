@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.3';
+  var VERSION = '2.4';
   var DEFAULT_SETTINGS = { currency: '₺', hours: 8, otMult: 1.5, monthDiv: 30, paidWeekendDaily: false };
   var ROLE_LABEL = { admin: 'Yönetici', chief: 'Şantiye şefi', worker: 'Çalışan', pending: 'Onay bekliyor' };
   var FB = window.FB;
@@ -315,10 +315,19 @@
     meMonth: thisMonth()
   };
   var TITLES = { home: 'AK Puantaj', att: 'Puantaj', workers: 'Personel', money: 'Finans', reports: 'Raporlar', sites: 'Şantiyeler', settings: 'Ayarlar', users: 'Kullanıcılar', account: 'Hesabım', me: 'Puantajım', tools: 'Hava durumu ve hesaplar' };
+  function svgI(d) { return '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; }
+  var TI = {
+    home: svgI('<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>'),
+    check: svgI('<path d="M4 12l5 5L20 6"/>'),
+    users: svgI('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.8c1.8.8 3 2.6 3.5 5.2"/>'),
+    wallet: svgI('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14.5h2"/>'),
+    chart: svgI('<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>'),
+    user: svgI('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.2-6 8-6s7 2 8 6"/>')
+  };
   var TABS = {
-    admin: [['home', '&#8962;', 'Özet'], ['att', '&#10003;', 'Puantaj'], ['workers', '&#9787;', 'Personel'], ['money', '&#8378;', 'Finans'], ['reports', '&#9636;', 'Rapor']],
-    chief: [['att', '&#10003;', 'Puantaj'], ['workers', '&#9787;', 'Personel'], ['money', '&#8378;', 'Giderler'], ['account', '&#9881;', 'Hesabım']],
-    worker: [['me', '&#10003;', 'Puantajım'], ['account', '&#9881;', 'Hesabım']]
+    admin: [['home', TI.home, 'Özet'], ['att', TI.check, 'Puantaj'], ['workers', TI.users, 'Personel'], ['money', TI.wallet, 'Finans'], ['reports', TI.chart, 'Rapor']],
+    chief: [['att', TI.check, 'Puantaj'], ['workers', TI.users, 'Personel'], ['money', TI.wallet, 'Giderler'], ['account', TI.user, 'Hesabım']],
+    worker: [['me', TI.check, 'Puantajım'], ['account', TI.user, 'Hesabım']]
   };
   function buildTabs() {
     var tabs = TABS[role()] || [];
@@ -1252,13 +1261,13 @@
       xs.forEach(function (x) {
         total += num(x.amount); byCat[x.cat] = (byCat[x.cat] || 0) + num(x.amount);
         var who = x.byName && isAdmin() ? ' · ' + esc(x.byName) : '';
-        rows += '<div class="list-item" data-x="' + x.id + '"><div class="avatar" style="background:#fef3c7;color:#92400e">' + esc((x.cat || '?')[0]) + '</div><div class="grow"><div class="ellipsis">' + esc(x.cat) + (x.desc ? ' – ' + esc(x.desc) : '') + '</div><div class="muted small ellipsis">' + shortDate(x.date) + ' · ' + esc(siteName(x.site)) + (x.payMethod ? ' · ' + esc(x.payMethod) : '') + who + '</div></div><div class="bold">' + money(num(x.amount)) + '</div></div>';
+        rows += '<div class="list-item" data-x="' + x.id + '"><div class="avatar" style="background:var(--warnbg);color:var(--warn)">' + esc((x.cat || '?')[0]) + '</div><div class="grow"><div class="ellipsis">' + esc(x.cat) + (x.desc ? ' – ' + esc(x.desc) : '') + '</div><div class="muted small ellipsis">' + shortDate(x.date) + ' · ' + esc(siteName(x.site)) + (x.payMethod ? ' · ' + esc(x.payMethod) : '') + who + '</div></div><div class="bold">' + money(num(x.amount)) + '</div></div>';
       });
       h += '<div class="stat blue" style="margin-bottom:12px"><div class="l">' + monthLabel(ym) + ' toplam gider</div><div class="v">' + money(total) + '</div></div>';
       var cats = Object.keys(byCat).sort(function (a, b) { return byCat[b] - byCat[a]; });
       if (cats.length) h += '<div class="card"><h3>Kategoriler</h3>' + cats.map(function (c) {
         var pct = total ? byCat[c] / total * 100 : 0;
-        return '<div style="margin-bottom:8px"><div class="row between small"><span>' + esc(c) + '</span><span class="bold">' + money(byCat[c]) + '</span></div><div style="height:6px;background:#e2e8f0;border-radius:3px"><div style="height:6px;border-radius:3px;background:var(--accent);width:' + pct.toFixed(1) + '%"></div></div></div>';
+        return '<div style="margin-bottom:8px"><div class="row between small"><span>' + esc(c) + '</span><span class="bold">' + money(byCat[c]) + '</span></div><div style="height:6px;background:var(--line);border-radius:3px"><div style="height:6px;border-radius:3px;background:var(--accent);width:' + pct.toFixed(1) + '%"></div></div></div>';
       }).join('') + '</div>';
       h += '<div class="card">' + (rows || '<p class="muted">Bu ay gider kaydı yok.</p>') + '</div>';
     } else {
@@ -1532,7 +1541,7 @@
           Object.keys(db.att).forEach(function (d) { var e = db.att[d][w.id]; if (e && e.site === s.id && e.s) spentAll += dayRate(w) * unitFor(w, e.s) + otRate(w) * num(e.m); });
         });
         var pct = Math.min(100, spentAll / num(s.budget) * 100);
-        detail += '<div class="card"><h3>Bütçe kullanımı (tüm zamanlar)</h3><div class="row between small"><span>' + money(spentAll) + ' / ' + money(num(s.budget)) + '</span><span class="bold">%' + pct.toFixed(0) + '</span></div><div style="height:8px;background:#e2e8f0;border-radius:4px;margin-top:6px"><div style="height:8px;border-radius:4px;background:' + (pct > 90 ? 'var(--bad)' : 'var(--ok)') + ';width:' + pct.toFixed(1) + '%"></div></div></div>';
+        detail += '<div class="card"><h3>Bütçe kullanımı (tüm zamanlar)</h3><div class="row between small"><span>' + money(spentAll) + ' / ' + money(num(s.budget)) + '</span><span class="bold">%' + pct.toFixed(0) + '</span></div><div style="height:8px;background:var(--line);border-radius:4px;margin-top:6px"><div style="height:8px;border-radius:4px;background:' + (pct > 90 ? 'var(--bad)' : 'var(--ok)') + ';width:' + pct.toFixed(1) + '%"></div></div></div>';
       }
     });
     rows.push(['TOPLAM', csvNum(tot.days), '', csvNum(tot.labor), csvNum(tot.exp), csvNum(tot.total)]);
@@ -1589,7 +1598,7 @@
     var h = '<div class="card center"><div class="muted">Firma kodu</div><div class="code">' + esc(code) + '</div><p class="muted small">Şef ve çalışanlarınız uygulamayı indirip <b>"Firmaya katıl"</b> ekranında bu kodu girer. İstekleri aşağıda onaylarsınız.</p>' +
       '<button class="btn block" data-share>Kodu paylaş (WhatsApp vb.)</button></div>';
     h += '<div class="card"><h3>Onay bekleyenler (' + pend.length + ')</h3>' + (pend.length ? pend.map(function (m) {
-      return '<div class="list-item" data-uid="' + m.id + '"><div class="avatar" style="background:#fef3c7;color:#92400e">' + esc(initials(m.name)) + '</div><div class="grow"><div class="bold">' + esc(m.name) + '</div><div class="muted small">' + fmtPhone(m.phone) + ' · ' + (m.want === 'chief' ? 'Şef olarak' : 'Çalışan olarak') + ' katılmak istiyor</div></div><span class="btn sm">İncele</span></div>';
+      return '<div class="list-item" data-uid="' + m.id + '"><div class="avatar" style="background:var(--warnbg);color:var(--warn)">' + esc(initials(m.name)) + '</div><div class="grow"><div class="bold">' + esc(m.name) + '</div><div class="muted small">' + fmtPhone(m.phone) + ' · ' + (m.want === 'chief' ? 'Şef olarak' : 'Çalışan olarak') + ' katılmak istiyor</div></div><span class="btn sm">İncele</span></div>';
     }).join('') : '<p class="muted">Bekleyen istek yok.</p>') + '</div>';
     h += '<div class="card"><h3>Kullanıcılar (' + others.length + ')</h3>' + others.map(function (m) {
       var extra = m.role === 'chief' ? ((m.sites || []).map(siteName).join(', ') || 'şantiye atanmadı') : m.role === 'worker' ? (m.worker && worker(m.worker) ? '→ ' + worker(m.worker).name : 'personel eşleşmedi') : '';
@@ -1697,7 +1706,7 @@
       '<div class="menu-item" data-a="export"><div class="mi">⬇</div><div class="grow">Yedek al (.json)</div></div>' +
       '<div class="menu-item" data-a="import"><div class="mi">⬆</div><div class="grow">Yedekten geri yükle</div></div>' +
       '<div class="menu-item" data-a="demo"><div class="mi">★</div><div class="grow">Örnek veri yükle</div></div>' +
-      '<div class="menu-item" data-a="wipe" style="color:var(--bad)"><div class="mi" style="background:#fee2e2;color:var(--bad)">✕</div><div class="grow">Tüm puantaj ve finans verilerini sil</div></div></div>' +
+      '<div class="menu-item" data-a="wipe" style="color:var(--bad)"><div class="mi" style="background:var(--badbg);color:var(--bad)">✕</div><div class="grow">Tüm puantaj ve finans verilerini sil</div></div></div>' +
       '<p class="muted small" style="text-align:center">' + db.sites.length + ' şantiye · ' + db.workers.length + ' personel · ' + Object.keys(S.raw.att).length + ' puantaj kaydı · ' + db.expenses.length + ' gider · ' + db.payments.length + ' ödeme<br>AK Puantaj v' + VERSION + '</p>';
     $('[data-save]', el).onclick = function () {
       var v = formVals(el);

@@ -221,3 +221,86 @@ input, select, textarea { font-size: 16px; } /* iOS'ta yakınlaştırmayı önle
 .result .v { font-size: 26px; font-weight: 700; }
 .result .l { color: #dbeafe; font-size: 13px; }
 .three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+
+/* ================= v2.4 tema: "Gece Şantiye" (koyu zemin, turuncu vurgu) ================= */
+:root {
+  color-scheme: dark;
+  --primary: #F5A524; --primary-2: #F5A524; --accent: #F5A524; --on-accent: #1A1300;
+  --bg: #0E1116; --card: #171B22; --card-2: #1D222B; --text: #F1F3F6; --muted: #9AA3B2; --line: #262C36;
+  --soft: #2A2213; --warnbg: #2A2213; --warn: #F5C26B; --badbg: #3A1A1D;
+  --ok: #22A55A; --half: #1F9BD1; --bad: #E5484D; --leave: #9B6BEA; --sick: #F07B2C; --off: #6B7686;
+}
+html, body { font-family: "Manrope", -apple-system, "Roboto", "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+#topbar { background: var(--bg); color: var(--text); box-shadow: none; border-bottom: 1px solid var(--line); }
+#topbar h1 { font-size: 19px; font-weight: 800; letter-spacing: -.2px; }
+.icon-btn:active { background: rgba(255,255,255,.08); }
+#tabbar { background: #12161C; border-top: 1px solid var(--line); }
+#tabbar button { color: #8D93A0; }
+#tabbar button.active { color: var(--accent); font-weight: 700; }
+
+.card, .stat { background: var(--card); box-shadow: none; border-radius: 16px; }
+.card.other { background: #13171D; }
+.stat .v { font-weight: 800; letter-spacing: -.3px; }
+.stat.blue { background: var(--card); color: var(--text); border: 1px solid #3A2E14; }
+.stat.blue .l { color: var(--muted); }
+.stat.blue .v { color: var(--accent); }
+
+.avatar, .menu-item .mi { background: var(--soft); color: var(--accent); }
+.chip { background: var(--card-2); color: #C4CAD4; }
+.chip.green { background: #11301F; color: #6BDB9A; }
+.chip.red { background: var(--badbg); color: #FF8A8E; }
+.chip.amber { background: var(--soft); color: var(--warn); }
+.notice { background: var(--soft); color: var(--warn); }
+
+.btn { background: var(--accent); color: var(--on-accent); font-weight: 700; border-radius: 12px; }
+.btn.ghost { background: #232934; color: var(--text); }
+.btn.danger { background: var(--badbg); color: #FF8A8E; }
+.fab { background: var(--accent); color: var(--on-accent); box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+.link { color: var(--accent); }
+
+input, select, textarea { background: #11151B; border-color: #2C333F; color: var(--text); border-radius: 12px; }
+input::placeholder, textarea::placeholder { color: #6B7380; }
+input:focus, select:focus, textarea:focus { outline: 2px solid rgba(245,165,36,.45); border-color: var(--accent); }
+select.site-sel { background: var(--card-2); border-color: #3A4250; color: var(--text); }
+
+.seg { background: var(--card-2); border-radius: 12px; }
+.seg button { color: #AEB5C1; }
+.seg button.on { background: #2A303B; color: var(--accent); box-shadow: none; }
+
+.st { background: var(--card-2); border-color: var(--line); color: #C4CAD4; }
+.grid-wrap { background: var(--card); box-shadow: none; }
+table.grid th { background: var(--card-2); }
+table.grid th.we { background: var(--soft); color: var(--warn); }
+table.grid td.name, table.grid th.name { background: var(--card); }
+table.grid td.oth { background: #13171D; color: #5C6472; }
+table.rep tfoot td { border-top-color: var(--muted); }
+.neg { color: #FF8A8E; } .pos { color: #6BDB9A; }
+.cal-d { background: var(--card-2); }
+
+.sheet-backdrop { background: rgba(0,0,0,.6); }
+.sheet-panel, .sheet-head { background: var(--card); }
+#toast { background: var(--text); color: var(--bg); font-weight: 600; }
+.spinner { border-color: var(--line); border-top-color: var(--accent); }
+.code { color: var(--accent); }
+.auth-logo b { color: var(--text); }
+
+/* araçlar */
+.wx-day.sel { background: #1F2530; }
+.verdict.ok { background: #11301F; color: #6BDB9A; }
+.verdict.warn { background: var(--soft); color: var(--warn); }
+.verdict.bad { background: var(--badbg); color: #FF8A8E; }
+.hour { background: var(--card-2); }
+.hour.rain { background: #10283A; }
+.hour.cold { outline-color: #4A88C7; }
+.result { background: var(--soft); color: var(--text); border: 1px solid #3A2E14; }
+.result .v { color: var(--accent); }
+.result .l { color: var(--muted); }
+
+/* yazdırırken (Android PDF) açık renklere dön */
+@media print {
+  :root { color-scheme: light; --bg: #fff; --card: #fff; --card-2: #f1f5f9; --text: #0f172a; --muted: #475569; --line: #cbd5e1; --soft: #fef3c7; --warn: #92400e; }
+  .stat.blue .v, .result .v { color: #0f172a; }
+}
+#tabbar .ti { display: flex; height: 23px; align-items: center; }
+.ot input { min-width: 0; }
+.ot input.note { flex: 1; width: 0; min-width: 0; }
