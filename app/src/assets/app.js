@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.4';
+  var VERSION = '2.4.1';
   var DEFAULT_SETTINGS = { currency: '₺', hours: 8, otMult: 1.5, monthDiv: 30, paidWeekendDaily: false };
   var ROLE_LABEL = { admin: 'Yönetici', chief: 'Şantiye şefi', worker: 'Çalışan', pending: 'Onay bekliyor' };
   var FB = window.FB;
@@ -1450,11 +1450,11 @@
     var canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
     openSheet('PDF hazır', '<div class="list-item"><div class="avatar">📄</div><div class="grow"><div class="bold ellipsis">' + esc(fname) + '</div><div class="muted small">' + Math.max(1, Math.round(blob.size / 1024)) + ' KB</div></div></div>' +
       (canShare ? '<button class="btn block" data-sh style="margin-top:10px">Paylaş / Dosyalara kaydet</button>' : '') +
-      '<a class="btn block' + (canShare ? ' ghost' : '') + '" style="margin-top:8px;display:block;text-align:center;text-decoration:none" href="' + url + '" target="_blank" rel="noopener" download="' + esc(fname) + '">PDF\'i aç</a>' +
-      '<p class="muted small">WhatsApp ile göndermek ya da Dosyalar\'a kaydetmek için "Paylaş"a basın.</p>', function (b) {
+      '<a class="btn block' + (canShare ? ' ghost' : '') + '" style="margin-top:8px;display:block;text-align:center;text-decoration:none" href="' + url + '" target="_blank" rel="noopener" download="' + esc(fname) + '">Önizle</a>' +
+      '<p class="muted small">WhatsApp\'a göndermek ya da Dosyalar\'a kaydetmek için "Paylaş"ı kullanın. Önizleme ekranından paylaşırsanız yanına bağlantı yazısı da eklenebilir.</p>', function (b) {
       var sh = $('[data-sh]', b);
       if (sh) sh.onclick = function () {
-        navigator.share({ files: [file], title: fname }).catch(function (e) { if (!e || e.name !== 'AbortError') toast('Paylaşılamadı, "PDF\'i aç" ile deneyin'); });
+        navigator.share({ files: [file] }) // sadece dosya: başlık/bağlantı eklenirse WhatsApp'a "blob:" yazısı da gidiyor.catch(function (e) { if (!e || e.name !== 'AbortError') toast('Paylaşılamadı, tekrar deneyin'); });
       };
     });
   }
