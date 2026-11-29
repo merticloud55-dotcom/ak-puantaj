@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.2';
+  var VERSION = '2.4';
   var DEFAULT_SETTINGS = { currency: '₺', hours: 8, otMult: 1.5, monthDiv: 30, paidWeekendDaily: false };
   var ROLE_LABEL = { admin: 'Yönetici', chief: 'Şantiye şefi', worker: 'Çalışan', pending: 'Onay bekliyor' };
   var FB = window.FB;
@@ -315,10 +315,19 @@
     meMonth: thisMonth()
   };
   var TITLES = { home: 'AK Puantaj', att: 'Puantaj', workers: 'Personel', money: 'Finans', reports: 'Raporlar', sites: 'Şantiyeler', settings: 'Ayarlar', users: 'Kullanıcılar', account: 'Hesabım', me: 'Puantajım', tools: 'Hava durumu ve hesaplar' };
+  function svgI(d) { return '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; }
+  var TI = {
+    home: svgI('<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>'),
+    check: svgI('<path d="M4 12l5 5L20 6"/>'),
+    users: svgI('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.8c1.8.8 3 2.6 3.5 5.2"/>'),
+    wallet: svgI('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14.5h2"/>'),
+    chart: svgI('<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>'),
+    user: svgI('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.2-6 8-6s7 2 8 6"/>')
+  };
   var TABS = {
-    admin: [['home', '&#8962;', 'Özet'], ['att', '&#10003;', 'Puantaj'], ['workers', '&#9787;', 'Personel'], ['money', '&#8378;', 'Finans'], ['reports', '&#9636;', 'Rapor']],
-    chief: [['att', '&#10003;', 'Puantaj'], ['workers', '&#9787;', 'Personel'], ['money', '&#8378;', 'Giderler'], ['account', '&#9881;', 'Hesabım']],
-    worker: [['me', '&#10003;', 'Puantajım'], ['account', '&#9881;', 'Hesabım']]
+    admin: [['home', TI.home, 'Özet'], ['att', TI.check, 'Puantaj'], ['workers', TI.users, 'Personel'], ['money', TI.wallet, 'Finans'], ['reports', TI.chart, 'Rapor']],
+    chief: [['att', TI.check, 'Puantaj'], ['workers', TI.users, 'Personel'], ['money', TI.wallet, 'Giderler'], ['account', TI.user, 'Hesabım']],
+    worker: [['me', TI.check, 'Puantajım'], ['account', TI.user, 'Hesabım']]
   };
   function buildTabs() {
     var tabs = TABS[role()] || [];
@@ -1252,13 +1261,13 @@
       xs.forEach(function (x) {
         total += num(x.amount); byCat[x.cat] = (byCat[x.cat] || 0) + num(x.amount);
         var who = x.byName && isAdmin() ? ' · ' + esc(x.byName) : '';
-        rows += '<div class="list-item" data-x="' + x.id + '"><div class="avatar" style="background:#fef3c7;color:#92400e">' + esc((x.cat || '?')[0]) + '</div><div class="grow"><div class="ellipsis">' + esc(x.cat) + (x.desc ? ' – ' + esc(x.desc) : '') + '</div><div class="muted small ellipsis">' + shortDate(x.date) + ' · ' + esc(siteName(x.site)) + (x.payMethod ? ' · ' + esc(x.payMethod) : '') + who + '</div></div><div class="bold">' + money(num(x.amount)) + '</div></div>';
+        rows += '<div class="list-item" data-x="' + x.id + '"><div class="avatar" style="background:var(--warnbg);color:var(--warn)">' + esc((x.cat || '?')[0]) + '</div><div class="grow"><div class="ellipsis">' + esc(x.cat) + (x.desc ? ' – ' + esc(x.desc) : '') + '</div><div class="muted small ellipsis">' + shortDate(x.date) + ' · ' + esc(siteName(x.site)) + (x.payMethod ? ' · ' + esc(x.payMethod) : '') + who + '</div></div><div class="bold">' + money(num(x.amount)) + '</div></div>';
       });
       h += '<div class="stat blue" style="margin-bottom:12px"><div class="l">' + monthLabel(ym) + ' toplam gider</div><div class="v">' + money(total) + '</div></div>';
       var cats = Object.keys(byCat).sort(function (a, b) { return byCat[b] - byCat[a]; });
       if (cats.length) h += '<div class="card"><h3>Kategoriler</h3>' + cats.map(function (c) {
         var pct = total ? byCat[c] / total * 100 : 0;
-        return '<div style="margin-bottom:8px"><div class="row between small"><span>' + esc(c) + '</span><span class="bold">' + money(byCat[c]) + '</span></div><div style="height:6px;background:#e2e8f0;border-radius:3px"><div style="height:6px;border-radius:3px;background:var(--accent);width:' + pct.toFixed(1) + '%"></div></div></div>';
+        return '<div style="margin-bottom:8px"><div class="row between small"><span>' + esc(c) + '</span><span class="bold">' + money(byCat[c]) + '</span></div><div style="height:6px;background:var(--line);border-radius:3px"><div style="height:6px;border-radius:3px;background:var(--accent);width:' + pct.toFixed(1) + '%"></div></div></div>';
       }).join('') + '</div>';
       h += '<div class="card">' + (rows || '<p class="muted">Bu ay gider kaydı yok.</p>') + '</div>';
     } else {
@@ -1348,6 +1357,108 @@
       });
   }
 
+  // ---------- PDF (web / iPhone): jsPDF ile gerçek PDF dosyası ----------
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      var s = document.createElement('script'); s.src = src; s.onload = res;
+      s.onerror = function () { s.remove(); rej(new Error('yüklenemedi: ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  function pdfLibs() {
+    var p = window.jspdf ? Promise.resolve() : loadScript('pdf/jspdf.umd.min.js');
+    return p.then(function () { return window.AKP_PDF_FONTS ? null : loadScript('pdf/fonts.js'); });
+  }
+  // o = { title, sub, cols: [[başlık, genişlik mm, 'l'|'r']], body: [[...]], foot: [...], summary: [[etiket, değer]], sign: bool }
+  function buildPdf(o) {
+    var doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' }), F = window.AKP_PDF_FONTS;
+    doc.addFileToVFS('ws-r.ttf', F.r); doc.addFont('ws-r.ttf', 'WS', 'normal');
+    doc.addFileToVFS('ws-b.ttf', F.b); doc.addFont('ws-b.ttf', 'WS', 'bold');
+    var M = 14, W = 210 - 2 * M, PH = 297, y = M, RH = 7;
+    function font(b, size, rgb) { doc.setFont('WS', b ? 'bold' : 'normal'); doc.setFontSize(size); doc.setTextColor.apply(doc, rgb || [15, 23, 42]); }
+    function fit(t, w) {
+      t = String(t == null ? '' : t);
+      if (doc.getTextWidth(t) <= w) return t;
+      while (t.length > 1 && doc.getTextWidth(t + '…') > w) t = t.slice(0, -1);
+      return t + '…';
+    }
+    function row(cells, opt) {
+      opt = opt || {};
+      if (opt.fill) { doc.setFillColor.apply(doc, opt.fill); doc.rect(M, y, W, RH, 'F'); }
+      font(opt.bold, opt.size || 8.5, opt.color);
+      var x = M;
+      o.cols.forEach(function (c, i) {
+        var t = fit(cells[i], c[1] - 3);
+        if (c[2] === 'r') doc.text(t, x + c[1] - 1.5, y + RH - 2.3, { align: 'right' });
+        else doc.text(t, x + 1.5, y + RH - 2.3);
+        x += c[1];
+      });
+      y += RH;
+    }
+    function head() { row(o.cols.map(function (c) { return c[0]; }), { fill: [30, 58, 138], bold: true, color: [255, 255, 255] }); }
+    // Başlık
+    font(true, 16); doc.text(fit(db.settings.company || 'AK Puantaj', W - 45), M, y + 5);
+    var now = new Date();
+    font(false, 8.5, [100, 116, 139]); doc.text('Oluşturma: ' + shortDate(today()) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()), M + W, y + 5, { align: 'right' });
+    y += 12; font(true, 12.5); doc.text(o.title, M, y);
+    y += 6; font(false, 10, [71, 85, 105]); doc.text(o.sub, M, y);
+    y += 4; doc.setDrawColor(30, 58, 138); doc.setLineWidth(0.6); doc.line(M, y, M + W, y); y += 5;
+    if (o.summary && o.summary.length) {
+      var bw = W / o.summary.length;
+      o.summary.forEach(function (s, i) {
+        var x = M + i * bw;
+        doc.setFillColor(i === 0 ? 30 : 241, i === 0 ? 58 : 245, i === 0 ? 138 : 249); doc.roundedRect(x, y, bw - 3, 15, 2, 2, 'F');
+        font(false, 8.5, i === 0 ? [219, 234, 254] : [100, 116, 139]); doc.text(s[0], x + 3, y + 5.5);
+        font(true, 12, i === 0 ? [255, 255, 255] : [15, 23, 42]); doc.text(fit(s[1], bw - 8), x + 3, y + 12);
+      });
+      y += 21;
+    }
+    head();
+    o.body.forEach(function (r, i) {
+      if (y + RH > PH - 18) { doc.addPage(); y = M; head(); }
+      row(r, { fill: i % 2 ? [241, 245, 249] : null });
+    });
+    if (o.foot) {
+      if (y + RH > PH - 18) { doc.addPage(); y = M; head(); }
+      doc.setDrawColor(30, 58, 138); doc.setLineWidth(0.4); doc.line(M, y, M + W, y);
+      row(o.foot, { bold: true, fill: [219, 234, 254] });
+    }
+    if (o.note) { y += 4; font(false, 8, [100, 116, 139]); doc.splitTextToSize(o.note, W).forEach(function (l) { if (y > PH - 18) { doc.addPage(); y = M; } y += 4; doc.text(l, M, y); }); }
+    if (o.sign) {
+      if (y + 30 > PH - 18) { doc.addPage(); y = M; }
+      y += 18; font(false, 9, [71, 85, 105]); doc.setDrawColor(148, 163, 184); doc.setLineWidth(0.3);
+      [['Hazırlayan', M], ['Onaylayan', M + W / 2 + 5]].forEach(function (s) {
+        doc.line(s[1], y, s[1] + W / 2 - 5, y); doc.text(s[0] + ' (ad, imza)', s[1], y + 5);
+      });
+    }
+    var n = doc.getNumberOfPages();
+    for (var p = 1; p <= n; p++) {
+      doc.setPage(p); font(false, 7.5, [148, 163, 184]);
+      doc.text('AK Puantaj', M, PH - 8); doc.text('Sayfa ' + p + ' / ' + n, M + W, PH - 8, { align: 'right' });
+    }
+    return doc.output('blob');
+  }
+  function makePdf(o, fname) {
+    if (!o.body.length) { toast('Bu ay için kayıt yok'); return; }
+    toast('PDF hazırlanıyor…');
+    pdfLibs().then(function () { pdfReady(buildPdf(o), fname + '.pdf'); })
+      .catch(function (e) { console.error(e); toast('PDF oluşturulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.'); });
+  }
+  function pdfReady(blob, fname) {
+    var url = URL.createObjectURL(blob), file = null;
+    try { file = new File([blob], fname, { type: 'application/pdf' }); } catch (e) {}
+    var canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+    openSheet('PDF hazır', '<div class="list-item"><div class="avatar">📄</div><div class="grow"><div class="bold ellipsis">' + esc(fname) + '</div><div class="muted small">' + Math.max(1, Math.round(blob.size / 1024)) + ' KB</div></div></div>' +
+      (canShare ? '<button class="btn block" data-sh style="margin-top:10px">Paylaş / Dosyalara kaydet</button>' : '') +
+      '<a class="btn block' + (canShare ? ' ghost' : '') + '" style="margin-top:8px;display:block;text-align:center;text-decoration:none" href="' + url + '" target="_blank" rel="noopener" download="' + esc(fname) + '">PDF\'i aç</a>' +
+      '<p class="muted small">WhatsApp ile göndermek ya da Dosyalar\'a kaydetmek için "Paylaş"a basın.</p>', function (b) {
+      var sh = $('[data-sh]', b);
+      if (sh) sh.onclick = function () {
+        navigator.share({ files: [file], title: fname }).catch(function (e) { if (!e || e.name !== 'AbortError') toast('Paylaşılamadı, "PDF\'i aç" ile deneyin'); });
+      };
+    });
+  }
+
   // ---------- REPORTS ----------
   VIEWS.reports = function (el) {
     var ym = state.repMonth, sid = state.repSite;
@@ -1366,7 +1477,10 @@
     var fname = (state.repMode === 'workers' ? 'hakedis_' : 'maliyet_') + ym + (sid ? '_' + siteName(sid).replace(/[^\wğüşöçıİĞÜŞÖÇ]+/g, '_') : '');
     $$('[data-a]', $('#topActions')).forEach(function (b) {
       b.onclick = function () {
-        if (b.dataset.a === 'print') printPage(fname);
+        if (b.dataset.a === 'print') {
+          if (window.AndroidApp) printPage(fname);
+          else makePdf(Object.assign({ sub: monthLabel(ym) + (sid ? ' · ' + siteName(sid) : ' · Tüm şantiyeler') }, report.pdf), fname);
+        }
         else if (b.dataset.a === 'csv') saveFile(fname + '.csv', 'text/csv', csv(report.rows));
         else shareText(fname, report.text);
       };
@@ -1378,8 +1492,10 @@
     var tot = { days: 0, ot: 0, earned: 0, paid: 0, bal: 0 };
     var rows = [['Personel', 'Görev', 'Ücret tipi', 'Ücret', 'Tam', 'Yarım', 'Gelmedi', 'İzinli', 'Raporlu', 'Tatil', 'Ücretli gün', 'Mesai saat', 'Gün tutarı', 'Mesai tutarı', 'Prim', 'Kesinti', 'Hakediş', 'Avans', 'Ödenen', 'Kalan', 'IBAN']];
     var text = db.settings.company + ' – ' + monthLabel(ym) + ' hakediş' + (sid ? ' (' + siteName(sid) + ')' : '') + '\n\n';
+    var pb = [];
     var body = ws.map(function (x) {
       var w = x.w, r = x.r;
+      pb.push([w.name + (w.role ? ' (' + w.role + ')' : ''), fmtN(r.paidDays), r.otHours ? fmtN(r.otHours) : '–', money(r.earned), r.avans ? money(r.avans) : '–', r.odeme ? money(r.odeme) : '–', money(r.balance)]);
       tot.days += r.paidDays; tot.ot += r.otHours; tot.earned += r.earned; tot.paid += r.paid; tot.bal += r.balance;
       rows.push([w.name, w.role || '', w.payType === 'monthly' ? 'Aylık' : 'Günlük', csvNum(num(w.wage)), r.T, r.Y, r.X, r.I, r.R, r.H, csvNum(r.paidDays), csvNum(r.otHours), csvNum(r.base), csvNum(r.ot), csvNum(r.prim), csvNum(r.kesinti), csvNum(r.earned), csvNum(r.avans), csvNum(r.odeme), csvNum(r.balance), w.iban || '']);
       text += '• ' + w.name + ': ' + round2(r.paidDays) + ' gün' + (r.otHours ? ' + ' + round2(r.otHours) + ' sa mesai' : '') + ' → ' + money(r.earned) + ' | ödenen ' + money(r.paid) + ' | kalan ' + money(r.balance) + '\n';
@@ -1392,19 +1508,26 @@
       (ws.length ? '<div class="card" style="padding:8px 10px"><table class="rep"><thead><tr><th>Personel</th><th>Gün</th><th>Hakediş</th><th>Ödenen</th><th>Kalan</th></tr></thead><tbody>' + body +
         '</tbody><tfoot><tr><td>Toplam</td><td>' + round2(tot.days) + '</td><td>' + money(tot.earned) + '</td><td>' + money(tot.paid) + '</td><td>' + money(tot.bal) + '</td></tr></tfoot></table></div><p class="muted small no-print">Satıra dokunarak personel detayını açın. Üstteki simgelerle PDF / Excel (CSV) alabilir veya paylaşabilirsiniz.</p>'
         : emptyBox('📊', 'Bu ay için kayıt yok.'));
-    return { html: html, rows: rows, text: text };
+    var tav = 0, tod = 0; ws.forEach(function (x) { tav += x.r.avans; tod += x.r.odeme; });
+    var pdf = { title: 'Personel hakediş raporu', sign: true,
+      cols: [['Personel', 56, 'l'], ['Gün', 14, 'r'], ['Mesai sa', 16, 'r'], ['Hakediş', 26, 'r'], ['Avans', 23, 'r'], ['Ödeme', 23, 'r'], ['Kalan', 24, 'r']],
+      body: pb, foot: ['Toplam (' + ws.length + ' kişi)', fmtN(tot.days), tot.ot ? fmtN(tot.ot) : '–', money(tot.earned), money(tav), money(tod), money(tot.bal)],
+      summary: [['Toplam hakediş', money(tot.earned)], ['Ödenen', money(tot.paid)], ['Kalan ödenecek', money(tot.bal)]],
+      note: 'Hakediş = gün tutarı + mesai + prim - kesinti. Kalan = hakediş - avans - ödeme.' };
+    return { html: html, rows: rows, text: text, pdf: pdf };
   }
   function siteReport(ym, sid) {
     var list = sid ? db.sites.filter(function (s) { return s.id === sid; }) : db.sites.slice().sort(byName);
     var rows = [['Şantiye', 'Yevmiye (gün)', 'Mesai (saat)', 'İşçilik', 'Gider', 'Toplam maliyet']];
     var tot = { labor: 0, exp: 0, total: 0, days: 0 };
     var text = db.settings.company + ' – ' + monthLabel(ym) + ' şantiye maliyetleri\n\n';
-    var body = '', detail = '';
+    var body = '', detail = '', pb = [];
     list.forEach(function (s) {
       var m = siteMonth(s.id, ym);
       if (!m.total && s.status === 'closed') return;
       tot.labor += m.labor; tot.exp += m.exp; tot.total += m.total; tot.days += m.days;
       rows.push([s.name, csvNum(m.days), csvNum(m.ot), csvNum(m.labor), csvNum(m.exp), csvNum(m.total)]);
+      pb.push([s.name, fmtN(m.days), money(m.labor), money(m.exp), money(m.total)]);
       text += '• ' + s.name + ': işçilik ' + money(m.labor) + ' + gider ' + money(m.exp) + ' = ' + money(m.total) + '\n';
       body += '<tr><td><div class="bold">' + esc(s.name) + '</div><div class="muted small">' + round2(m.days) + ' yevmiye</div></td><td>' + money(m.labor) + '</td><td>' + money(m.exp) + '</td><td class="bold">' + money(m.total) + '</td></tr>';
       var cats = Object.keys(m.byCat);
@@ -1418,7 +1541,7 @@
           Object.keys(db.att).forEach(function (d) { var e = db.att[d][w.id]; if (e && e.site === s.id && e.s) spentAll += dayRate(w) * unitFor(w, e.s) + otRate(w) * num(e.m); });
         });
         var pct = Math.min(100, spentAll / num(s.budget) * 100);
-        detail += '<div class="card"><h3>Bütçe kullanımı (tüm zamanlar)</h3><div class="row between small"><span>' + money(spentAll) + ' / ' + money(num(s.budget)) + '</span><span class="bold">%' + pct.toFixed(0) + '</span></div><div style="height:8px;background:#e2e8f0;border-radius:4px;margin-top:6px"><div style="height:8px;border-radius:4px;background:' + (pct > 90 ? 'var(--bad)' : 'var(--ok)') + ';width:' + pct.toFixed(1) + '%"></div></div></div>';
+        detail += '<div class="card"><h3>Bütçe kullanımı (tüm zamanlar)</h3><div class="row between small"><span>' + money(spentAll) + ' / ' + money(num(s.budget)) + '</span><span class="bold">%' + pct.toFixed(0) + '</span></div><div style="height:8px;background:var(--line);border-radius:4px;margin-top:6px"><div style="height:8px;border-radius:4px;background:' + (pct > 90 ? 'var(--bad)' : 'var(--ok)') + ';width:' + pct.toFixed(1) + '%"></div></div></div>';
       }
     });
     rows.push(['TOPLAM', csvNum(tot.days), '', csvNum(tot.labor), csvNum(tot.exp), csvNum(tot.total)]);
@@ -1428,7 +1551,11 @@
       (body ? '<div class="card" style="padding:8px 10px"><table class="rep"><thead><tr><th>Şantiye</th><th>İşçilik</th><th>Gider</th><th>Toplam</th></tr></thead><tbody>' + body + '</tbody>' +
         (list.length > 1 ? '<tfoot><tr><td>Toplam</td><td>' + money(tot.labor) + '</td><td>' + money(tot.exp) + '</td><td>' + money(tot.total) + '</td></tr></tfoot>' : '') + '</table></div>' + detail
         : emptyBox('🏗', 'Bu ay için kayıt yok.'));
-    return { html: html, rows: rows, text: text };
+    var pdf = { title: 'Şantiye maliyet raporu',
+      cols: [['Şantiye', 62, 'l'], ['Yevmiye', 20, 'r'], ['İşçilik', 33, 'r'], ['Gider', 33, 'r'], ['Toplam', 34, 'r']],
+      body: pb, foot: ['Toplam', fmtN(tot.days), money(tot.labor), money(tot.exp), money(tot.total)],
+      summary: [['Toplam maliyet', money(tot.total)], ['İşçilik', money(tot.labor)], ['Gider', money(tot.exp)]] };
+    return { html: html, rows: rows, text: text, pdf: pdf };
   }
 
   // ---------- WORKER: Puantajım ----------
@@ -1471,7 +1598,7 @@
     var h = '<div class="card center"><div class="muted">Firma kodu</div><div class="code">' + esc(code) + '</div><p class="muted small">Şef ve çalışanlarınız uygulamayı indirip <b>"Firmaya katıl"</b> ekranında bu kodu girer. İstekleri aşağıda onaylarsınız.</p>' +
       '<button class="btn block" data-share>Kodu paylaş (WhatsApp vb.)</button></div>';
     h += '<div class="card"><h3>Onay bekleyenler (' + pend.length + ')</h3>' + (pend.length ? pend.map(function (m) {
-      return '<div class="list-item" data-uid="' + m.id + '"><div class="avatar" style="background:#fef3c7;color:#92400e">' + esc(initials(m.name)) + '</div><div class="grow"><div class="bold">' + esc(m.name) + '</div><div class="muted small">' + fmtPhone(m.phone) + ' · ' + (m.want === 'chief' ? 'Şef olarak' : 'Çalışan olarak') + ' katılmak istiyor</div></div><span class="btn sm">İncele</span></div>';
+      return '<div class="list-item" data-uid="' + m.id + '"><div class="avatar" style="background:var(--warnbg);color:var(--warn)">' + esc(initials(m.name)) + '</div><div class="grow"><div class="bold">' + esc(m.name) + '</div><div class="muted small">' + fmtPhone(m.phone) + ' · ' + (m.want === 'chief' ? 'Şef olarak' : 'Çalışan olarak') + ' katılmak istiyor</div></div><span class="btn sm">İncele</span></div>';
     }).join('') : '<p class="muted">Bekleyen istek yok.</p>') + '</div>';
     h += '<div class="card"><h3>Kullanıcılar (' + others.length + ')</h3>' + others.map(function (m) {
       var extra = m.role === 'chief' ? ((m.sites || []).map(siteName).join(', ') || 'şantiye atanmadı') : m.role === 'worker' ? (m.worker && worker(m.worker) ? '→ ' + worker(m.worker).name : 'personel eşleşmedi') : '';
@@ -1579,7 +1706,7 @@
       '<div class="menu-item" data-a="export"><div class="mi">⬇</div><div class="grow">Yedek al (.json)</div></div>' +
       '<div class="menu-item" data-a="import"><div class="mi">⬆</div><div class="grow">Yedekten geri yükle</div></div>' +
       '<div class="menu-item" data-a="demo"><div class="mi">★</div><div class="grow">Örnek veri yükle</div></div>' +
-      '<div class="menu-item" data-a="wipe" style="color:var(--bad)"><div class="mi" style="background:#fee2e2;color:var(--bad)">✕</div><div class="grow">Tüm puantaj ve finans verilerini sil</div></div></div>' +
+      '<div class="menu-item" data-a="wipe" style="color:var(--bad)"><div class="mi" style="background:var(--badbg);color:var(--bad)">✕</div><div class="grow">Tüm puantaj ve finans verilerini sil</div></div></div>' +
       '<p class="muted small" style="text-align:center">' + db.sites.length + ' şantiye · ' + db.workers.length + ' personel · ' + Object.keys(S.raw.att).length + ' puantaj kaydı · ' + db.expenses.length + ' gider · ' + db.payments.length + ' ödeme<br>AK Puantaj v' + VERSION + '</p>';
     $('[data-save]', el).onclick = function () {
       var v = formVals(el);
