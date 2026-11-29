@@ -187,3 +187,37 @@ label.check input { width: auto; margin: 0 6px 0 0; }
 .card.other { background: #f8fafc; }
 select.site-sel { margin-top: 8px; padding: 7px 10px; font-size: 13.5px; background: #eff6ff; border-color: #bfdbfe; }
 table.grid td.oth { background: #f1f5f9; color: #94a3b8; }
+
+/* iPhone / web uygulaması: çentik ve ana ekran çubuğu boşlukları */
+:root { --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); }
+body { padding-top: calc(56px + var(--st)); padding-bottom: calc(68px + var(--sb)); }
+#topbar { height: calc(56px + var(--st)); padding-top: var(--st); padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
+#tabbar { height: calc(64px + var(--sb)); padding-bottom: var(--sb); }
+.fab { bottom: calc(80px + var(--sb)); }
+#toast { bottom: calc(84px + var(--sb)); }
+.sheet-panel { padding-bottom: calc(20px + var(--sb)); max-height: calc(90vh - var(--st)); }
+body.bare { padding-top: var(--st); padding-bottom: var(--sb); }
+input, select, textarea { font-size: 16px; } /* iOS'ta yakınlaştırmayı önler */
+
+/* Araçlar: hava durumu ve hesaplar */
+.wx-now { display: flex; align-items: center; gap: 12px; }
+.wx-now .big { font-size: 40px; font-weight: 700; line-height: 1; }
+.wx-ico { font-size: 34px; line-height: 1; }
+.wx-day { display: grid; grid-template-columns: 70px 34px 1fr auto; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.wx-day:last-child { border-bottom: 0; }
+.wx-day.sel { background: #eff6ff; margin: 0 -14px; padding: 10px 14px; }
+.verdict { display: inline-block; padding: 3px 8px; border-radius: 8px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.verdict.ok { background: #dcfce7; color: #166534; }
+.verdict.warn { background: #fef3c7; color: #92400e; }
+.verdict.bad { background: #fee2e2; color: #991b1b; }
+.wx-notes { margin: 6px 0 0; padding-left: 18px; font-size: 13.5px; }
+.wx-notes li { margin: 2px 0; }
+.hours { overflow-x: auto; display: flex; gap: 6px; padding-bottom: 4px; }
+.hour { flex: none; width: 58px; text-align: center; background: #f8fafc; border-radius: 10px; padding: 6px 2px; font-size: 12.5px; }
+.hour .t { font-weight: 700; font-size: 15px; }
+.hour.rain { background: #e0f2fe; }
+.hour.cold { outline: 2px solid #93c5fd; }
+.result { background: linear-gradient(135deg, #1e3a8a, #2563eb); color: #fff; border-radius: 12px; padding: 12px; margin-top: 6px; }
+.result .v { font-size: 26px; font-weight: 700; }
+.result .l { color: #dbeafe; font-size: 13px; }
+.three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
