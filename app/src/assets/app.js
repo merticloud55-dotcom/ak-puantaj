@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.1';
+  var VERSION = '2.2';
   var DEFAULT_SETTINGS = { currency: '₺', hours: 8, otMult: 1.5, monthDiv: 30, paidWeekendDaily: false };
   var ROLE_LABEL = { admin: 'Yönetici', chief: 'Şantiye şefi', worker: 'Çalışan', pending: 'Onay bekliyor' };
   var FB = window.FB;
@@ -314,7 +314,7 @@
     repMode: 'workers', repMonth: thisMonth(), repSite: '',
     meMonth: thisMonth()
   };
-  var TITLES = { home: 'AK Puantaj', att: 'Puantaj', workers: 'Personel', money: 'Finans', reports: 'Raporlar', sites: 'Şantiyeler', settings: 'Ayarlar', users: 'Kullanıcılar', account: 'Hesabım', me: 'Puantajım' };
+  var TITLES = { home: 'AK Puantaj', att: 'Puantaj', workers: 'Personel', money: 'Finans', reports: 'Raporlar', sites: 'Şantiyeler', settings: 'Ayarlar', users: 'Kullanıcılar', account: 'Hesabım', me: 'Puantajım', tools: 'Hava durumu ve hesaplar' };
   var TABS = {
     admin: [['home', '&#8962;', 'Özet'], ['att', '&#10003;', 'Puantaj'], ['workers', '&#9787;', 'Personel'], ['money', '&#8378;', 'Finans'], ['reports', '&#9636;', 'Rapor']],
     chief: [['att', '&#10003;', 'Puantaj'], ['workers', '&#9787;', 'Personel'], ['money', '&#8378;', 'Giderler'], ['account', '&#9881;', 'Hesabım']],
@@ -791,7 +791,7 @@
       '<button class="btn ghost" data-act="exp">+ Gider ekle</button>' +
       '<button class="btn ghost" data-act="pay">+ Avans / ödeme</button>' +
       '<button class="btn ghost" data-act="worker">+ Personel ekle</button>' +
-      '</div></div>';
+      '</div><button class="btn block ghost" style="margin-top:8px" data-act="tools">☁ Hava durumu · 📐 Hesaplar</button></div>';
     h += '<div class="card"><div class="row between"><h3>Şantiyeler</h3><button class="btn sm ghost" data-act="sites">Tümü</button></div>';
     if (!activeSites.length) h += '<p class="muted">Aktif şantiye yok.</p>';
     activeSites.slice(0, 5).forEach(function (s) {
@@ -822,6 +822,7 @@
         else if (a === 'users') go('home', 'users');
         else if (a === 'newsite') siteForm();
         else if (a === 'demo') importData(buildDemo(), false);
+        else if (a === 'tools') go('home', 'tools');
       };
     });
     $$('[data-site]', el).forEach(function (b) { b.onclick = function () { siteDetail(b.dataset.site); }; });
@@ -1539,9 +1540,11 @@
   VIEWS.account = function (el) {
     el.innerHTML = '<div class="card row"><div class="avatar">' + esc(initials(S.me.name)) + '</div><div class="grow"><div class="bold">' + esc(S.me.name) + '</div><div class="muted small">' + fmtPhone(S.phone) + ' · ' + ROLE_LABEL[role()] + '</div><div class="muted small">' + esc(db.settings.company) + '</div></div></div>' +
       (isChief() ? '<div class="card"><h3>Şantiyelerim</h3>' + (mySites().map(function (id) { return '<div class="list-item">🏗 ' + esc(siteName(id)) + '</div>'; }).join('') || '<p class="muted">Atanmış şantiye yok.</p>') + '</div>' : '') +
+      '<div class="card"><div class="menu-item" data-tools><div class="mi">☁</div><div class="grow">Hava durumu ve hesaplar</div></div></div>' +
       '<div class="card"><h3>Şifre değiştir</h3>' + pwField('old', 'Mevcut şifre') + pwField('pw1', 'Yeni şifre', 'En az 6 karakter') + pwField('pw2', 'Yeni şifre (tekrar)') + '<button class="btn block" data-pw>Şifreyi değiştir</button></div>' +
       '<button class="btn block danger" data-out>Çıkış yap</button><p class="muted small" style="text-align:center">AK Puantaj v' + VERSION + '</p>';
     bindEyes(el);
+    $('[data-tools]', el).onclick = function () { go(state.tab, 'tools'); };
     $('[data-out]', el).onclick = function () { confirmBox('Çıkış yapılsın mı?', logout, 'Çıkış yap'); };
     $('[data-pw]', el).onclick = function () {
       var v = formVals(el), btn = this;
@@ -1595,6 +1598,235 @@
         else if (a === 'wipe') confirmBox('Tüm şantiye, personel, puantaj, gider ve ödeme kayıtları HERKES için kalıcı olarak silinecek. Önce yedek almanız önerilir.', function () { importData({ sites: [], workers: [] }, true); }, 'Hepsini sil');
       };
     });
+  };
+
+  // ---------- ARAÇLAR: şantiye hava durumu + hesaplar ----------
+  var WX_KEY = 'akp_wx_loc', CALC_KEY = 'akp_calc';
+  var WX = { loc: null, data: null, at: 0, loading: false, err: '', day: 0 };
+  try { WX.loc = JSON.parse(localStorage.getItem(WX_KEY) || 'null'); } catch (e) {}
+  function wxSetLoc(l) {
+    WX.loc = l; WX.data = null; WX.day = 0; WX.err = '';
+    try { localStorage.setItem(WX_KEY, JSON.stringify(l)); } catch (e) {}
+  }
+  var WMO = { 0: ['☀️', 'Açık'], 1: ['🌤', 'Az bulutlu'], 2: ['⛅', 'Parçalı bulutlu'], 3: ['☁️', 'Kapalı'], 45: ['🌫', 'Sisli'], 48: ['🌫', 'Kırağılı sis'],
+    51: ['🌦', 'Hafif çisenti'], 53: ['🌦', 'Çisenti'], 55: ['🌧', 'Yoğun çisenti'], 56: ['🌧', 'Donan çisenti'], 57: ['🌧', 'Donan çisenti'],
+    61: ['🌦', 'Hafif yağmur'], 63: ['🌧', 'Yağmur'], 65: ['🌧', 'Kuvvetli yağmur'], 66: ['🌧', 'Donan yağmur'], 67: ['🌧', 'Donan yağmur'],
+    71: ['🌨', 'Hafif kar'], 73: ['🌨', 'Kar'], 75: ['❄️', 'Yoğun kar'], 77: ['🌨', 'Kar taneleri'], 80: ['🌦', 'Hafif sağanak'], 81: ['🌧', 'Sağanak'],
+    82: ['⛈', 'Şiddetli sağanak'], 85: ['🌨', 'Kar sağanağı'], 86: ['❄️', 'Yoğun kar sağanağı'], 95: ['⛈', 'Gök gürültülü fırtına'], 96: ['⛈', 'Dolulu fırtına'], 99: ['⛈', 'Dolulu fırtına'] };
+  function wmo(c) { return WMO[c] || ['☁️', '']; }
+  function r0(n) { return Math.round(n); }
+  function fmtN(n, d) { return (isFinite(n) ? n : 0).toLocaleString('tr-TR', { maximumFractionDigits: d == null ? 2 : d }); }
+  function getJSON(url) {
+    return fetch(url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  }
+  function wxFetch() {
+    var l = WX.loc; if (!l || WX.loading) return;
+    WX.loading = true; WX.err = '';
+    getJSON('https://api.open-meteo.com/v1/forecast?latitude=' + l.lat + '&longitude=' + l.lon +
+      '&current=temperature_2m,weather_code,wind_speed_10m' +
+      '&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m' +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max' +
+      '&timezone=auto&forecast_days=5')
+      .then(function (d) { WX.data = d; WX.at = Date.now(); })
+      .catch(function () { WX.err = 'Hava durumu alınamadı. İnternet bağlantınızı kontrol edip Yenile\'ye basın.'; })
+      .then(function () { WX.loading = false; if (state.sub === 'tools') render(); });
+  }
+  // Bir günü beton/kalıp işi açısından değerlendir: 0 uygun, 1 dikkat, 2 riskli
+  function wxJudge(d, i) {
+    var D = d.daily, tmin = D.temperature_2m_min[i], tmax = D.temperature_2m_max[i], rain = D.precipitation_sum[i] || 0,
+      prob = D.precipitation_probability_max[i] || 0, wind = D.wind_speed_10m_max[i] || 0, gust = D.wind_gusts_10m_max[i] || 0, code = D.weather_code[i];
+    var lvl = 0, notes = [];
+    function add(l, t) { if (l > lvl) lvl = l; notes.push(t); }
+    if (tmin <= 0) add(2, 'Don var (en düşük ' + r0(tmin) + '°C). Beton dökülecekse antifriz katkı, sıcak su ve örtü şart.');
+    else if (tmin < 5) add(1, 'Gece ' + r0(tmin) + '°C. Dökülen betonu örtün, don önlemi alın.');
+    if (tmax >= 32) add(1, 'Sıcak (' + r0(tmax) + '°C). Betonu sabah erken dökün, sık sulayın.');
+    if ([71, 73, 75, 77, 85, 86].indexOf(code) >= 0) add(2, 'Kar yağışı bekleniyor.');
+    if (rain >= 5 || prob >= 70) add(2, 'Yağmur bekleniyor (' + fmtN(rain, 1) + ' mm, %' + prob + '). Beton dökümü riskli.');
+    else if (rain >= 1 || prob >= 40) add(1, 'Yağmur ihtimali %' + prob + ' (' + fmtN(rain, 1) + ' mm). Naylon hazır olsun.');
+    if (code >= 95) add(2, 'Gök gürültülü fırtına. Vinç ve iskele işini durdurun.');
+    if (gust >= 60 || wind >= 45) add(2, 'Kuvvetli rüzgâr (hamle ' + r0(gust) + ' km/s). Plywood, kalıp ve iskele işi tehlikeli.');
+    else if (gust >= 40 || wind >= 30) add(1, 'Rüzgârlı (hamle ' + r0(gust) + ' km/s). Plywood taşırken ve iskelede dikkat.');
+    if (!notes.length) notes.push('Beton ve kalıp işi için uygun görünüyor.');
+    return { lvl: lvl, notes: notes };
+  }
+  var VERDICT = [['ok', 'Uygun'], ['warn', 'Dikkat'], ['bad', 'Riskli']];
+  function wxHours(d, date) {
+    var H = d.hourly, out = [];
+    for (var i = 0; i < H.time.length; i++) {
+      if (H.time[i].slice(0, 10) !== date) continue;
+      var h = +H.time[i].slice(11, 13);
+      if (h < 6 || h > 20) continue;
+      out.push({ h: h, t: H.temperature_2m[i], p: H.precipitation_probability[i] || 0, mm: H.precipitation[i] || 0, w: H.wind_speed_10m[i] || 0, g: H.wind_gusts_10m[i] || 0, c: H.weather_code[i] });
+    }
+    return out;
+  }
+  function rainWindows(hours) {
+    var res = [], st = null;
+    hours.forEach(function (x, k) {
+      var wet = x.p >= 50 || x.mm >= 0.5;
+      if (wet && st === null) st = x.h;
+      if ((!wet || k === hours.length - 1) && st !== null) { res.push(pad(st) + ':00–' + pad((wet ? x.h : hours[k - 1].h) + 1) + ':00'); st = null; }
+    });
+    return res;
+  }
+  function wxView() {
+    var l = WX.loc, h = '';
+    if (!l) {
+      return '<div class="card"><h3>Şantiye hava durumu</h3><p class="muted">Beton dökümü ve kalıp işi için saatlik yağmur, don ve rüzgâr uyarısı. Önce konumu seçin.</p>' +
+        '<button class="btn block" data-wx="loc">Konum seç</button></div>';
+    }
+    h += '<div class="card row between"><div class="grow"><div class="muted small">Konum</div><div class="bold ellipsis">📍 ' + esc(l.name) + '</div></div>' +
+      '<button class="btn sm ghost" data-wx="loc">Değiştir</button></div>';
+    var d = WX.data;
+    if (!d) {
+      h += WX.err ? '<div class="card"><p>' + esc(WX.err) + '</p><button class="btn block" data-wx="refresh">Yenile</button></div>'
+        : '<div class="card"><p class="muted">Hava durumu yükleniyor…</p></div>';
+      return h;
+    }
+    var c = d.current || {}, w = wmo(c.weather_code);
+    h += '<div class="card"><div class="wx-now"><div class="wx-ico">' + w[0] + '</div><div class="grow"><div class="big">' + r0(c.temperature_2m) + '°C</div>' +
+      '<div class="muted">' + w[1] + ' · rüzgâr ' + r0(c.wind_speed_10m || 0) + ' km/s</div></div></div></div>';
+    var D = d.daily;
+    h += '<div class="card"><h3>Önümüzdeki günler</h3>';
+    D.time.forEach(function (t, i) {
+      var j = wxJudge(d, i), dt = parseYmd(t), lbl = i === 0 ? 'Bugün' : i === 1 ? 'Yarın' : WD[dt.getDay()];
+      h += '<div class="wx-day' + (i === WX.day ? ' sel' : '') + '" data-day="' + i + '"><div><div class="bold">' + lbl + '</div><div class="muted small">' + dt.getDate() + ' ' + MONTHS[dt.getMonth()].slice(0, 3) + '</div></div>' +
+        '<div class="wx-ico" style="font-size:24px">' + wmo(D.weather_code[i])[0] + '</div>' +
+        '<div class="small">' + r0(D.temperature_2m_min[i]) + '° / <b>' + r0(D.temperature_2m_max[i]) + '°</b><br><span class="muted">💧 %' + (D.precipitation_probability_max[i] || 0) + ' · 💨 ' + r0(D.wind_gusts_10m_max[i] || 0) + '</span></div>' +
+        '<span class="verdict ' + VERDICT[j.lvl][0] + '">' + VERDICT[j.lvl][1] + '</span></div>';
+    });
+    h += '</div>';
+    var i = WX.day, jj = wxJudge(d, i), hours = wxHours(d, D.time[i]), wins = rainWindows(hours), dt2 = parseYmd(D.time[i]);
+    var notes = jj.notes.slice();
+    if (wins.length) notes.unshift('Yağmur beklenen saatler: ' + wins.join(', '));
+    h += '<div class="card"><div class="row between"><h3>' + (i === 0 ? 'Bugün' : i === 1 ? 'Yarın' : WD[dt2.getDay()]) + ', ' + dt2.getDate() + ' ' + MONTHS[dt2.getMonth()] + '</h3>' +
+      '<span class="verdict ' + VERDICT[jj.lvl][0] + '">' + VERDICT[jj.lvl][1] + '</span></div>' +
+      '<ul class="wx-notes">' + notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>';
+    if (hours.length) {
+      h += '<h3 style="margin-top:12px">Saatlik (06:00–20:00)</h3><div class="hours">' + hours.map(function (x) {
+        return '<div class="hour' + (x.p >= 50 || x.mm >= 0.5 ? ' rain' : '') + (x.t < 3 ? ' cold' : '') + '"><div class="muted">' + pad(x.h) + ':00</div><div>' + wmo(x.c)[0] + '</div>' +
+          '<div class="t">' + r0(x.t) + '°</div><div>💧%' + x.p + '</div><div class="muted">💨' + r0(x.g) + '</div></div>';
+      }).join('') + '</div><p class="muted small">💧 yağmur ihtimali · 💨 rüzgâr hamlesi (km/s). Mavi kutular yağmurlu saatler.</p>';
+    }
+    h += '</div>';
+    var at = new Date(WX.at);
+    h += '<div class="row between"><span class="muted small">Güncelleme ' + pad(at.getHours()) + ':' + pad(at.getMinutes()) + ' · Kaynak: Open-Meteo</span><button class="btn sm ghost" data-wx="refresh">Yenile</button></div>';
+    return h;
+  }
+  function geocode(q) {
+    return getJSON('https://geocoding-api.open-meteo.com/v1/search?count=8&language=tr&format=json&name=' + encodeURIComponent(q))
+      .then(function (r) { return r.results || []; });
+  }
+  function placeLabel(p) { return [p.name, p.admin2 && p.admin2 !== p.name ? p.admin2 : '', p.admin1 && p.admin1 !== p.name ? p.admin1 : ''].filter(Boolean).join(', '); }
+  function siteGeocode(s) { // "Ataşehir / İstanbul" gibi adresi sırayla dener
+    var parts = String(s.address || '').split(/[\/,\-]|\s{2,}/).map(function (x) { return x.trim(); }).filter(function (x) { return x.length > 1; });
+    var k = 0;
+    function next() {
+      if (k >= parts.length) return Promise.resolve(null);
+      return geocode(parts[k++]).then(function (rs) {
+        var tr = rs.filter(function (p) { return p.country_code === 'TR'; });
+        return (tr[0] || rs[0]) || next();
+      });
+    }
+    return next();
+  }
+  function wxLocSheet() {
+    var sites = visibleSites().filter(function (s) { return s.status !== 'closed' && s.address; });
+    var html = '<label class="f"><span>İl, ilçe ya da köy adı</span><div class="row"><input id="wxq" placeholder="Örn. Çankaya" enterkeyhint="search"><button class="btn" id="wxgo">Ara</button></div></label>' +
+      '<div id="wxres"></div>' +
+      '<button class="btn block ghost" id="wxgps">📍 Bulunduğum yeri kullan</button>' +
+      (sites.length ? '<h3 style="margin-top:14px">Şantiye adresinden</h3>' + sites.map(function (s) {
+        return '<div class="list-item" data-sid="' + s.id + '"><div class="avatar">🏗</div><div class="grow"><div class="bold ellipsis">' + esc(s.name) + '</div><div class="muted small ellipsis">' + esc(s.address) + '</div></div></div>';
+      }).join('') : '');
+    openSheet('Konum seç', html, function (b) {
+      var res = $('#wxres', b), found = [];
+      function pickLoc(l) { wxSetLoc(l); closeSheet(); wxFetch(); render(); }
+      function search() {
+        var q = $('#wxq', b).value.trim(); if (q.length < 2) return;
+        res.innerHTML = '<p class="muted">Aranıyor…</p>';
+        geocode(q).then(function (rs) {
+          found = rs;
+          res.innerHTML = rs.length ? rs.map(function (p, i) { return '<div class="list-item" data-pi="' + i + '"><div class="grow"><div class="bold">' + esc(p.name) + '</div><div class="muted small">' + esc(placeLabel(p)) + (p.country_code !== 'TR' ? ' · ' + esc(p.country || '') : '') + '</div></div></div>'; }).join('')
+            : '<p class="muted">Bulunamadı. İlçe ya da il adıyla deneyin.</p>';
+          $$('[data-pi]', res).forEach(function (el) { el.onclick = function () { var p = found[+el.dataset.pi]; pickLoc({ name: placeLabel(p), lat: p.latitude, lon: p.longitude }); }; });
+        }).catch(function () { res.innerHTML = '<p class="muted">Arama yapılamadı, internet bağlantınızı kontrol edin.</p>'; });
+      }
+      $('#wxgo', b).onclick = search;
+      $('#wxq', b).onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); search(); } };
+      $('#wxgps', b).onclick = function () {
+        var btn = this;
+        if (!navigator.geolocation) { toast('Bu cihaz konum vermiyor'); return; }
+        busy(btn, true);
+        navigator.geolocation.getCurrentPosition(function (p) {
+          busy(btn, false);
+          pickLoc({ name: 'Bulunduğum yer', lat: Math.round(p.coords.latitude * 1000) / 1000, lon: Math.round(p.coords.longitude * 1000) / 1000 });
+        }, function () { busy(btn, false); toast('Konum alınamadı. Ayarlardan konum iznini açın ya da adla arayın.'); }, { timeout: 12000, maximumAge: 600000 });
+      };
+      $$('[data-sid]', b).forEach(function (el) {
+        el.onclick = function () {
+          var s = site(el.dataset.sid);
+          el.style.opacity = '.5';
+          siteGeocode(s).then(function (p) {
+            el.style.opacity = '';
+            if (!p) { toast('Adres bulunamadı, ilçe adıyla arayın'); return; }
+            pickLoc({ name: s.name + ' (' + p.name + ')', lat: p.latitude, lon: p.longitude });
+          }).catch(function () { el.style.opacity = ''; toast('İnternet bağlantınızı kontrol edin'); });
+        };
+      });
+    });
+  }
+
+  // Hesaplar
+  var CALC_DEF = { k_len: '', k_h: '', k_two: true, k_price: '', k_unit: 'm2', b_len: '', b_w: '', b_h: '', b_n: '1', b_fire: '3', b_mix: '10', g_a: '', g_b: '' };
+  function calcVals() { var v = {}; try { v = JSON.parse(localStorage.getItem(CALC_KEY) || '{}'); } catch (e) {} return Object.assign({}, CALC_DEF, v); }
+  function calcView() {
+    var v = calcVals(), cur = esc(db.settings.currency || '₺');
+    function inp(n, label, ph) { return '<label class="f"><span>' + label + '</span><input type="text" inputmode="decimal" name="' + n + '" value="' + esc(v[n]) + '" placeholder="' + (ph || '') + '"></label>'; }
+    return '<div class="card"><h3>Kalıp metrekaresi ve işçilik</h3>' +
+      '<div class="two">' + inp('k_len', 'Uzunluk (m)', 'Örn. 35') + inp('k_h', 'Yükseklik (m)', 'Örn. 1,70') + '</div>' +
+      '<label class="row" style="margin-bottom:10px"><input type="checkbox" name="k_two" style="width:auto"' + (v.k_two ? ' checked' : '') + '> <span>Arkalı önlü (iki yüz kalıp)</span></label>' +
+      '<div class="two">' + inp('k_price', 'Fiyat (' + cur + ')', 'Örn. 450') + '<label class="f"><span>Fiyat türü</span><select name="k_unit"><option value="m2"' + (v.k_unit === 'm2' ? ' selected' : '') + '>m² fiyatı</option><option value="mt"' + (v.k_unit === 'mt' ? ' selected' : '') + '>Metre fiyatı (kırık ölçü)</option></select></label></div>' +
+      '<div class="result" id="r_k"></div></div>' +
+      '<div class="card"><h3>Beton metreküpü</h3>' +
+      '<div class="three">' + inp('b_len', 'Uzunluk (m)', '35') + inp('b_w', 'En (cm)', '50') + inp('b_h', 'Yükseklik (cm)', '70') + '</div>' +
+      '<div class="three">' + inp('b_n', 'Adet', '1') + inp('b_fire', 'Fire (%)', '3') + inp('b_mix', 'Mikser (m³)', '10') + '</div>' +
+      '<p class="muted small" style="margin-top:0">Kolon için uzunluğa kolon boyunu, adede kolon sayısını yazın. Döşemede en = döşeme genişliği, yükseklik = kalınlık.</p>' +
+      '<div class="result" id="r_b"></div></div>' +
+      '<div class="card"><h3>Gönye (köşegen) kontrolü</h3>' +
+      '<div class="two">' + inp('g_a', 'Bina eni (m)', '10') + inp('g_b', 'Bina boyu (m)', '15') + '</div>' +
+      '<div class="result" id="r_g"></div>' +
+      '<p class="muted small">İki köşegen birbirine eşitse köşeler 90°\'dir. İlk köşeyi kurmak için bir ipe 3 m, diğerine 4 m işaretleyin; iki işaret arası 5 m olmalı. Büyük binada 6-8-10 kullanın.</p></div>';
+  }
+  function calcUpdate(el) {
+    var v = {};
+    $$('input[name],select[name]', el).forEach(function (i) { v[i.name] = i.type === 'checkbox' ? i.checked : i.value; });
+    try { localStorage.setItem(CALC_KEY, JSON.stringify(v)); } catch (e) {}
+    var len = num(v.k_len), hh = num(v.k_h), faces = v.k_two ? 2 : 1, tl = len * faces, m2 = tl * hh, price = num(v.k_price);
+    var tut = v.k_unit === 'mt' ? tl * price : m2 * price;
+    $('#r_k', el).innerHTML = '<div class="v">' + fmtN(m2) + ' m²</div><div class="l">' + fmtN(len) + ' m × ' + faces + ' yüz = ' + fmtN(tl) + ' m kalıp · × ' + fmtN(hh) + ' m yükseklik</div>' +
+      (price ? '<div class="v" style="margin-top:8px">' + money(tut) + '</div><div class="l">' + (v.k_unit === 'mt' ? fmtN(tl) + ' m × ' + money(price) + ' (metre fiyatı)' : fmtN(m2) + ' m² × ' + money(price)) + '</div>' : '');
+    var m3 = num(v.b_len) * num(v.b_w) / 100 * num(v.b_h) / 100 * (num(v.b_n) || 1), ord = m3 * (1 + num(v.b_fire) / 100), mix = num(v.b_mix) || 10;
+    $('#r_b', el).innerHTML = '<div class="v">' + fmtN(m3) + ' m³</div><div class="l">Fireli sipariş: <b>' + fmtN(Math.ceil(ord * 2) / 2, 1) + ' m³</b> · ' + (ord ? Math.ceil(ord / mix) : 0) + ' mikser (' + fmtN(mix, 1) + ' m³\'lük)</div>';
+    var a = num(v.g_a), b2 = num(v.g_b), dg = Math.sqrt(a * a + b2 * b2);
+    $('#r_g', el).innerHTML = '<div class="v">' + fmtN(dg, 3) + ' m</div><div class="l">Her iki köşegen de bu ölçüde olmalı (≈ ' + fmtN(Math.round(dg * 100), 0) + ' cm)</div>';
+  }
+  VIEWS.tools = function (el) {
+    var mode = state.toolMode || 'wx';
+    el.innerHTML = seg([['wx', '☁ Hava durumu'], ['calc', '📐 Hesaplar']], mode, 'data-tm') + (mode === 'wx' ? wxView() : calcView());
+    $$('[data-tm]', el).forEach(function (b) { b.onclick = function () { state.toolMode = b.dataset.tm; render(); }; });
+    if (mode === 'calc') {
+      calcUpdate(el);
+      $$('input,select', el).forEach(function (i) { i.addEventListener('input', function () { calcUpdate(el); }); i.addEventListener('change', function () { calcUpdate(el); }); });
+      return;
+    }
+    if (WX.loc && !WX.loading && (!WX.data || Date.now() - WX.at > 30 * 60000) && !WX.err) wxFetch();
+    $$('[data-wx]', el).forEach(function (b) {
+      b.onclick = function () {
+        if (b.dataset.wx === 'loc') wxLocSheet();
+        else { WX.err = ''; WX.data = null; wxFetch(); render(); }
+      };
+    });
+    $$('[data-day]', el).forEach(function (b) { b.onclick = function () { WX.day = +b.dataset.day; render(); }; });
   };
 
   // ---------- Demo data ----------

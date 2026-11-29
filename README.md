@@ -16,6 +16,14 @@ Yetkiler sadece ekranda gizlenmiyor, sunucudaki güvenlik kurallarıyla ([`fireb
 
 **Hazır APK:** [`dist/AK-Puantaj.apk`](dist/AK-Puantaj.apk). Telefona indirip kurun. İlk kurulumda "Bilinmeyen kaynaklardan yüklemeye izin ver" seçeneğini açmanız gerekir.
 
+## iPhone'da kullanma (web uygulaması)
+Aynı uygulama tarayıcıda da çalışır ve aynı Firebase verisini kullanır, yani Android ve iPhone'daki kayıtlar ortaktır.
+
+- Adres: **https://merticloud55-dotcom.github.io/ak-puantaj/**
+- iPhone'da Safari ile açın → Paylaş düğmesi → **Ana Ekrana Ekle**. Uygulama simgesiyle tam ekran açılır.
+- Yayın `.github/workflows/pages.yml` ile otomatik yapılır. İlk sefer için deposunda **Settings → Pages → Source: GitHub Actions** seçilmelidir.
+- Giriş hatası (`auth/unauthorized-domain`) çıkarsa Firebase konsolunda **Authentication → Settings → Authorized domains** listesine `merticloud55-dotcom.github.io` eklenmelidir.
+
 ## Özellikler
 - **Özet ekranı:** bugün çalışan sayısı, aktif şantiyeler, bu ayın işçilik ve gider toplamı, son hareketler, hızlı işlemler
 - **Şantiyeler:** ad, işveren, adres, bütçe, aktif/kapalı durumu, şantiye bazında maliyet ve bütçe kullanımı
@@ -27,6 +35,8 @@ Yetkiler sadece ekranda gizlenmiyor, sunucudaki güvenlik kurallarıyla ([`fireb
 - **Ayarlar:** firma adı, para birimi, günlük çalışma saati, mesai çarpanı, aylık maaş gün böleni, JSON yedek alma ve geri yükleme
 - **Kullanıcılar:** firma kodu ile katılım, onay/ret, rol ve şantiye atama, şifre sıfırlama, firmadan çıkarma
 - **Hesabım:** şifre değiştirme, çıkış
+- **Hava durumu (v2.2):** şantiye konumuna göre 5 günlük ve saatlik tahmin; beton dökümü ve kalıp işi için don, yağmur, sıcak ve rüzgâr uyarısı (Uygun / Dikkat / Riskli). Veri: Open-Meteo.
+- **Hesaplar (v2.2):** kalıp m² ve işçilik (m² ya da metre/kırık ölçü fiyatı, arkalı önlü), beton m³ (fire ve mikser sayısı), gönye/köşegen kontrolü
 - Önceki çevrimdışı sürümün verileri, yönetici ilk girişte buluta aktarılabilir.
 
 ### Hesaplama kuralları
