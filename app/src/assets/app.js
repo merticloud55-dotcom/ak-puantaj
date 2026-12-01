@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.5.2';
+  var VERSION = '2.5.3';
   var DEFAULT_SETTINGS = { currency: '₺', hours: 8, otMult: 1.5, monthDiv: 30, paidWeekendDaily: false };
   var ROLE_LABEL = { admin: 'Yönetici', chief: 'Şantiye şefi', worker: 'Çalışan', pending: 'Onay bekliyor' };
   var FB = window.FB;
@@ -1646,7 +1646,7 @@
         card += '<div class="grp-sub"><span>' + esc(g.role.toLocaleUpperCase('tr-TR')) + ' (' + g.items.length + ')</span><span>' + fmtN(gs.days) + ' gün · ' + money(gs.amt) + '</span></div>';
         g.items.forEach(function (x) {
           var w = x.w, r = x.r, st = payStatus(r);
-          card += workerRow(w, r, r.earned, s.id);
+          card += workerRow(w, r, r.earned, s.id, workerSites(w, ym).length > 1 ? 'Toplam: ' + sitesLine(w, ym) : '');
           pb.push([w.name, roleOf(w), w.payType === 'monthly' ? fmtN(num(w.wage)) + '/ay' : money(num(w.wage)), fmtN(r.paidDays), r.otHours ? fmtN(r.otHours) : '–', money(r.earned), { t: st.k === 'none' ? '–' : st.label, c: PF_PDF[st.k] }]);
           wrows.push([s.name, w.name, roleOf(w), csvNum(num(w.wage)), csvNum(r.paidDays), csvNum(r.otHours), csvNum(r.earned), st.k === 'none' ? '' : st.label]);
           text += '• ' + w.name + ' (' + roleOf(w) + ', ' + wageLabel(w).toLocaleLowerCase('tr-TR') + '): ' + fmtN(r.paidDays) + ' gün → ' + money(r.earned) + (st.k === 'none' ? '' : ' – ' + st.label) + '\n';
