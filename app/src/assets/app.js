@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.5.1';
+  var VERSION = '2.5.2';
   var DEFAULT_SETTINGS = { currency: '₺', hours: 8, otMult: 1.5, monthDiv: 30, paidWeekendDaily: false };
   var ROLE_LABEL = { admin: 'Yönetici', chief: 'Şantiye şefi', worker: 'Çalışan', pending: 'Onay bekliyor' };
   var FB = window.FB;
@@ -1643,7 +1643,7 @@
       groupByRole(ws).forEach(function (g) {
         var gs = { days: 0, amt: 0 };
         g.items.forEach(function (x) { gs.days += x.r.paidDays; gs.amt += x.r.earned; });
-        card += '<div class="grp-sub"><span>' + esc(g.role) + ' (' + g.items.length + ')</span><span>' + fmtN(gs.days) + ' gün · ' + money(gs.amt) + '</span></div>';
+        card += '<div class="grp-sub"><span>' + esc(g.role.toLocaleUpperCase('tr-TR')) + ' (' + g.items.length + ')</span><span>' + fmtN(gs.days) + ' gün · ' + money(gs.amt) + '</span></div>';
         g.items.forEach(function (x) {
           var w = x.w, r = x.r, st = payStatus(r);
           card += workerRow(w, r, r.earned, s.id);
@@ -1655,7 +1655,7 @@
       if (!ws.length) card += '<p class="muted">Bu ay bu şantiyede puantaj kaydı yok.</p>';
       var cats = Object.keys(m.byCat).sort(function (a, b) { return m.byCat[b] - m.byCat[a]; });
       if (m.exp) {
-        card += '<div class="grp-sub"><span>Giderler</span><span>' + money(m.exp) + '</span></div>' + cats.map(function (c) { return '<div class="wrow"><div class="grow">' + esc(c) + '</div><div class="bold">' + money(m.byCat[c]) + '</div></div>'; }).join('');
+        card += '<div class="grp-sub"><span>GİDERLER</span><span>' + money(m.exp) + '</span></div>' + cats.map(function (c) { return '<div class="wrow"><div class="grow">' + esc(c) + '</div><div class="bold">' + money(m.byCat[c]) + '</div></div>'; }).join('');
         pb.push(['Giderler: ' + cats.join(', '), '', '', '', '', money(m.exp), '']);
       }
       detail += card + '</div>';
