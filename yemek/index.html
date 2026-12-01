@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ev Lokantası</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ev Lokantası">
+<meta name="theme-color" content="#3b2a1e">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Oswald:wght@400;500;700&family=PT+Sans:wght@400;700&display=swap">
+<style>
+/* VOICE: sıcak, esnaf lokantası samimiyeti
+   IDEA: tahta çerçeveli kara tahta menü tabelası
+   PICTURE: tebeşir çizgili yemek çizimleri, tabela satırları
+   COLOUR+TYPE: kara tahta yeşili, ceviz çerçeve, tebeşir sarısı; Caveat + Oswald + PT Sans
+   LAYOUT: tek sütun telefon düzeni, altta sabit menü */
+:root{color-scheme:dark;--wood:#3b2a1e;--frame:#8a6240;--board:#1f2b25;--board2:#26352d;--chalk:#f4f1e8;--dim:#b9c2b8;--yellow:#f5d76e;--line:#3f5247;--red:#e07b5a}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--wood);color:var(--chalk);font:17px/1.55 'PT Sans',system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible,input:focus-visible,label:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
+.wrap{max-width:560px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top)) 14px calc(96px + env(safe-area-inset-bottom))}
+.board{background:var(--board);border:10px solid var(--frame);border-radius:8px;box-shadow:inset 0 0 40px rgba(0,0,0,.45),0 6px 0 #2a1d14;padding:20px 18px}
+.osw{font-family:Oswald,sans-serif;letter-spacing:.5px}
+.chalk{font-family:Caveat,cursive}
+.lbl{font-family:Oswald,sans-serif;font-size:13px;letter-spacing:2px;color:var(--yellow)}
+.hr{border:0;border-top:2px dashed var(--line);margin:14px 0}
+.view{display:none}.view.on{display:block}
+h1,h2,h3{margin:0;font-weight:700}
+.top{text-align:center}
+.top .lbl{letter-spacing:4px}
+.top h1{font-family:Caveat,cursive;font-size:48px;line-height:1}
+.date{color:var(--dim);font-size:15px;margin-top:4px}
+.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.row .go{flex:1;display:flex;align-items:center;gap:12px;background:none;border:0;padding:4px 0;text-align:left;min-height:64px}
+.row .thumb{width:72px;height:50px;flex:none}
+.row .nm{font-family:Caveat,cursive;font-size:30px;line-height:1.05;display:block}
+.row .meta{font-size:13px;color:var(--dim)}
+.iconbtn{width:44px;height:44px;flex:none;border-radius:50%;border:1.5px solid var(--line);background:transparent;display:grid;place-items:center;color:var(--yellow)}
+.btns{display:flex;gap:10px;margin-top:14px}
+.big{flex:1.5;min-height:58px;border:0;border-radius:8px;background:var(--yellow);color:var(--board);font-family:Oswald,sans-serif;font-size:18px;font-weight:700;letter-spacing:1px;box-shadow:0 4px 0 #b39532}
+.big:active{transform:translateY(3px);box-shadow:0 1px 0 #b39532}
+.ghost{flex:1;min-height:58px;border:2px solid var(--yellow);border-radius:8px;background:transparent;color:var(--yellow);font-family:Oswald,sans-serif;font-size:16px;display:flex;align-items:center;justify-content:center;gap:8px}
+.ghost.sm{min-height:46px;font-size:15px}
+.note{font-size:14px;color:var(--dim);text-align:center;margin-top:12px}
+.cooked{margin-top:10px;width:100%}
+.cooked.done{background:#2f5a3e;border-color:#2f5a3e;color:var(--chalk)}
+/* tarif */
+.back{display:inline-flex;align-items:center;gap:6px;background:none;border:0;color:var(--yellow);font-family:Oswald,sans-serif;font-size:16px;min-height:44px;padding:0}
+.hero{background:var(--board2);border-radius:10px;overflow:hidden;position:relative;aspect-ratio:200/140}
+.hero svg,.hero img{width:100%;height:100%;display:block;object-fit:cover}
+.herotabs{display:flex;gap:8px;margin-top:8px}
+.herotabs button{border:1px solid var(--line);background:none;border-radius:20px;padding:6px 14px;font-size:14px;color:var(--dim);min-height:36px}
+.herotabs button.on{background:var(--yellow);color:var(--board);border-color:var(--yellow);font-weight:700}
+.title{font-family:Caveat,cursive;font-size:44px;line-height:1.05;margin:14px 0 8px;text-wrap:balance}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);border-radius:20px;padding:4px 12px;font-size:14px;color:var(--dim);white-space:nowrap}
+.voice{position:sticky;top:8px;z-index:5;margin:16px 0;background:#13201a;border:2px solid var(--yellow);border-radius:12px;padding:10px;display:flex;align-items:center;gap:8px}
+.voice .play{width:56px;height:56px;border-radius:50%;border:0;background:var(--yellow);color:var(--board);display:grid;place-items:center;flex:none}
+.voice .txt{flex:1;font-size:14px;color:var(--dim);line-height:1.3}
+.voice .txt b{display:block;color:var(--chalk);font-family:Oswald,sans-serif;font-weight:500;font-size:16px}
+.sec{font-family:Oswald,sans-serif;font-size:20px;color:var(--yellow);margin:20px 0 10px;letter-spacing:1px}
+.ing{list-style:none;margin:0;padding:0}
+.ing li{border-bottom:1px dashed var(--line)}
+.ing button{width:100%;display:flex;gap:12px;align-items:flex-start;background:none;border:0;padding:10px 2px;text-align:left;min-height:44px}
+.ing .box{width:22px;height:22px;border:2px solid var(--dim);border-radius:5px;flex:none;margin-top:2px;display:grid;place-items:center}
+.ing .box svg{visibility:hidden}.ing .ok .box svg{visibility:visible}
+.ing .ok .box{background:var(--yellow);border-color:var(--yellow);color:var(--board)}
+.ing .ok span:last-child{text-decoration:line-through;color:var(--dim)}
+.ing.speaking{outline:2px solid var(--yellow);outline-offset:6px;border-radius:6px}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.step{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;background:var(--board2);border-radius:10px;padding:12px;border:2px solid transparent;transition:border-color .2s}
+.step.speaking{border-color:var(--yellow)}
+.step .ic{width:64px;height:64px;border-radius:50%;background:#16221c;display:grid;place-items:center;position:relative}
+.step .no{position:absolute;top:-4px;left:-4px;width:24px;height:24px;border-radius:50%;background:var(--yellow);color:var(--board);font:700 13px/24px Oswald,sans-serif;text-align:center}
+.step p{margin:0}
+.tbtn{margin-top:8px;display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--yellow);background:none;color:var(--yellow);border-radius:20px;padding:6px 12px;font-size:14px;min-height:40px}
+.tip{background:#2b2418;border:1px dashed var(--yellow);border-radius:10px;padding:14px;margin-top:18px}
+.tip .lbl{display:block;margin-bottom:4px}
+.photo{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
+.photo label{cursor:pointer}
+/* liste */
+.search{width:100%;font:16px 'PT Sans',sans-serif;padding:12px 14px;border-radius:8px;border:2px solid var(--line);background:#13201a;color:var(--chalk);min-height:48px}
+.filters{display:flex;gap:8px;overflow-x:auto;padding:12px 0;scrollbar-width:none}
+.filters button{flex:none;border:1.5px solid var(--line);background:none;border-radius:20px;padding:6px 14px;color:var(--dim);font-family:Oswald,sans-serif;min-height:40px}
+.filters button.on{background:var(--yellow);border-color:var(--yellow);color:var(--board)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card{background:var(--board2);border:0;border-radius:10px;padding:8px;text-align:left;display:flex;flex-direction:column;gap:4px}
+.card svg{width:100%;height:auto;display:block}
+.card b{font-family:Caveat,cursive;font-size:23px;line-height:1.05;font-weight:700}
+.card small{color:var(--dim);font-size:13px}
+.hist{list-style:none;margin:0;padding:0}
+.hist li{border-bottom:1px dashed var(--line);padding:12px 0}
+.hist .d{font-family:Oswald,sans-serif;color:var(--yellow);font-size:15px}
+.hist .p{float:right;font-size:13px;color:#8fd19e}
+.hist a{color:var(--chalk)}
+.set{display:flex;flex-direction:column;gap:10px}
+.tag{display:inline-flex;align-items:center;gap:6px;background:var(--board2);border-radius:20px;padding:4px 6px 4px 12px;margin:0 6px 6px 0}
+.tag button{width:30px;height:30px;border-radius:50%;border:0;background:#13201a;color:var(--red)}
+.inrow{display:flex;gap:8px}
+.inrow .search{flex:1}
+.inrow .ghost{flex:none;padding:0 16px}
+input[type=range]{width:100%;accent-color:var(--yellow);min-height:44px}
+select{font:16px 'PT Sans',sans-serif;padding:10px;border-radius:8px;background:#13201a;color:var(--chalk);border:2px solid var(--line);width:100%;min-height:48px}
+.stat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.stat div{background:var(--board2);border-radius:8px;padding:10px;font-size:14px;color:var(--dim)}
+.stat b{display:block;font-family:Oswald,sans-serif;font-size:22px;color:var(--chalk)}
+.warn{color:var(--red);font-size:14px}
+/* alt menü, sayaç, bildirim */
+nav{position:fixed;left:0;right:0;bottom:0;background:#2a1d14;border-top:3px solid var(--frame);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom);z-index:20}
+nav a{flex:1;max-width:140px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0;color:#c9b9a6;text-decoration:none;font-family:Oswald,sans-serif;font-size:13px;min-height:58px}
+nav a.on{color:var(--yellow)}
+#timer{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top));z-index:30;background:var(--yellow);color:var(--board);border-radius:30px;padding:6px 8px 6px 16px;display:none;align-items:center;gap:10px;font-family:Oswald,sans-serif;font-size:18px;box-shadow:0 6px 20px rgba(0,0,0,.4);max-width:92vw}
+#timer.on{display:flex}
+#timer.ring{animation:ring .5s infinite alternate}
+#timer button{border:0;background:var(--board);color:var(--yellow);border-radius:20px;padding:6px 12px;font-size:14px;min-height:36px}
+#toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);opacity:0;background:var(--chalk);color:var(--board);padding:10px 16px;border-radius:8px;font-size:15px;transition:.25s;z-index:40;max-width:90vw;text-align:center;pointer-events:none}
+#toast.on{opacity:1;transform:translateX(-50%)}
+.flick .nm{opacity:.55}
+.fade{animation:fade .45s ease-out}
+@keyframes fade{from{opacity:0;filter:blur(3px)}to{opacity:1;filter:none}}
+@keyframes ring{to{transform:translateX(-50%) scale(1.06)}}
+@media (prefers-reduced-motion:reduce){.fade,#timer.ring{animation:none}}
+</style>
+</head>
+<body>
+<div id="timer" role="status" aria-live="polite"><span id="tlabel"></span><b id="tleft"></b><button id="tstop">Kapat</button></div>
+<div class="wrap">
+
+<section class="view" id="v-tabela" aria-label="Günün menüsü">
+  <div class="board">
+    <div class="top"><div class="lbl">EV LOKANTASI</div><h1>Günün Menüsü</h1><div class="date" id="today"></div></div>
+    <hr class="hr">
+    <div id="rows"></div>
+    <hr class="hr">
+    <div class="chalk" style="font-size:24px;text-align:center" id="total"></div>
+  </div>
+  <div class="btns">
+    <button class="big" id="change">TABELAYI DEĞİŞTİR</button>
+    <button class="ghost" id="listen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>DİNLE</button>
+  </div>
+  <button class="ghost sm cooked" id="cooked">Bugün bunu pişirdik</button>
+  <div class="note" id="left"></div>
+</section>
+
+<section class="view" id="v-tarif" aria-label="Tarif"><div id="tarif"></div></section>
+
+<section class="view" id="v-tarifler" aria-label="Tüm tarifler">
+  <div class="board">
+    <div class="top"><div class="lbl">MUTFAK DEFTERİ</div><h1>Tüm Tarifler</h1></div>
+    <hr class="hr">
+    <label for="q" class="lbl" style="display:block;margin-bottom:6px">Tarif ara</label>
+    <input id="q" class="search" type="search" placeholder="Örn. köfte, nohut, patlıcan" autocomplete="off">
+    <div class="filters" id="filters"></div>
+    <div class="grid" id="grid"></div>
+  </div>
+</section>
+
+<section class="view" id="v-gecmis" aria-label="Geçmiş">
+  <div class="board">
+    <div class="top"><div class="lbl">DEFTER</div><h1>Geçmiş Menüler</h1></div>
+    <hr class="hr">
+    <ul class="hist" id="hist"></ul>
+  </div>
+</section>
+
+<section class="view" id="v-ayarlar" aria-label="Ayarlar">
+  <div class="board set">
+    <div class="top"><div class="lbl">MUTFAK</div><h1>Ayarlar</h1></div>
+    <hr class="hr">
+    <div class="sec" style="margin-top:0">İstemediğimiz malzemeler</div>
+    <div id="tags"></div>
+    <div class="inrow"><label for="exin" class="lbl" style="position:absolute;left:-9999px">Malzeme ekle</label><input id="exin" class="search" placeholder="Örn. mantar"><button class="ghost" id="exadd">Ekle</button></div>
+    <div class="note" style="text-align:left;margin:0">Bu malzemeyi içeren yemek tabelaya hiç gelmez.</div>
+    <div class="sec">Sesli anlatım</div>
+    <label for="voicesel" class="lbl">Ses</label>
+    <select id="voicesel"></select>
+    <div id="voicewarn" class="warn"></div>
+    <label for="rate" class="lbl" style="margin-top:8px">Okuma hızı: <span id="ratev"></span></label>
+    <input id="rate" type="range" min="0.6" max="1.4" step="0.05">
+    <button class="ghost sm" id="vtest">Sesi dene</button>
+    <div class="sec">Tekrar etmeme</div>
+    <div class="stat" id="stat"></div>
+    <div class="note" style="text-align:left;margin:0">Bir yemek çıktıktan sonra, o gruptaki bütün yemekler çıkmadan tekrar gelmez. Aynı menü ise hiç tekrar etmez.</div>
+    <button class="ghost sm" id="reset">Listeyi baştan başlat</button>
+    <div id="resetask" style="display:none" class="inrow"><button class="big" id="resetyes" style="min-height:46px;font-size:15px">Evet, sıfırla</button><button class="ghost sm" id="resetno">Vazgeç</button></div>
+  </div>
+</section>
+</div>
+
+<nav aria-label="Ana menü">
+  <a href="#tabela" data-v="tabela"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1"/><path d="M8 21l2-4M16 21l-2-4M7 9h6M7 12h10"/></svg>Tabela</a>
+  <a href="#tarifler" data-v="tarifler"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h11a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M8 8h6M8 12h6"/></svg>Tarifler</a>
+  <a href="#gecmis" data-v="gecmis"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Geçmiş</a>
+  <a href="#ayarlar" data-v="ayarlar"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg>Ayarlar</a>
+</nav>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
+</body>
+</html>
