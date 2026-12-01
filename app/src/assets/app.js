@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.4.1';
+  var VERSION = '2.5.0';
   var DEFAULT_SETTINGS = { currency: '₺', hours: 8, otMult: 1.5, monthDiv: 30, paidWeekendDaily: false };
   var ROLE_LABEL = { admin: 'Yönetici', chief: 'Şantiye şefi', worker: 'Çalışan', pending: 'Onay bekliyor' };
   var FB = window.FB;
@@ -94,7 +94,18 @@
   var CYCLE = ['', 'T', 'Y', 'X', 'I', 'R', 'H'];
   var EXP_CATS = ['Malzeme', 'Yemek', 'Yakıt', 'Ulaşım', 'Kira', 'Ekipman', 'Konaklama', 'Fatura', 'Taşeron', 'Diğer'];
   var PAY_TYPES = { avans: 'Avans', odeme: 'Maaş ödemesi', prim: 'Prim / Ek ödeme', kesinti: 'Kesinti' };
-  var ROLES = ['Usta', 'Kalfa', 'Düz işçi', 'Operatör', 'Formen', 'Şoför', 'Mühendis', 'Teknisyen', 'Diğer'];
+  // İşçi sınıfları (raporlarda bu sırayla gruplanır)
+  var ROLES = ['Usta', 'Kalfa', 'Yardımcı', 'Çırak', 'Düz işçi', 'Formen', 'Operatör', 'Şoför', 'Mühendis', 'Teknisyen', 'Diğer'];
+  function roleOf(w) { return (w && w.role) || 'Diğer'; }
+  function roleRank(r) { var i = ROLES.indexOf(r); return i < 0 ? ROLES.length : i; }
+  function byRoleName(a, b) { return roleRank(roleOf(a)) - roleRank(roleOf(b)) || byName(a, b); }
+  // Ödeme durumu: hakedişin tamamı ödendiyse "Ödendi", bir kısmı ödendiyse "Kısmen", hiç ödenmediyse "Ödenmedi"
+  function payStatus(r) {
+    if (r.earned <= 0.004 && r.paid <= 0.004) return { k: 'none', label: '–', cls: '' };
+    if (r.balance <= 0.004) return { k: 'paid', label: 'Ödendi', cls: 'green' };
+    if (r.paid > 0.004) return { k: 'part', label: 'Kısmen', cls: 'amber' };
+    return { k: 'unpaid', label: 'Ödenmedi', cls: 'red' };
+  }
   var PAY_FIELDS = ['payType', 'wage', 'otRate', 'iban', 'tc'];
   var WORKER_FIELDS = ['name', 'phone', 'role', 'site', 'start', 'note', 'active'];
 
@@ -268,6 +279,8 @@
     if (w.payType !== 'monthly' && s === 'H' && db.settings.paidWeekendDaily) return 1;
     return 0;
   }
+  // Ödemenin sayıldığı ay: "Öde" ile yapılan ödemelerde hangi ayın hakedişi olduğu (for), yoksa ödeme tarihi
+  function payMonth(p) { return p.for || (p.date || '').slice(0, 7); }
   function workerMonth(w, ym, siteId) {
     var r = { T: 0, Y: 0, X: 0, I: 0, R: 0, H: 0, paidDays: 0, otHours: 0, base: 0, ot: 0, prim: 0, kesinti: 0, avans: 0, odeme: 0 };
     var n = daysInMonth(ym);
@@ -281,7 +294,7 @@
     r.base = dayRate(w) * r.paidDays;
     r.ot = otRate(w) * r.otHours;
     db.payments.forEach(function (p) {
-      if (p.worker !== w.id || p.date.slice(0, 7) !== ym) return;
+      if (p.worker !== w.id || payMonth(p) !== ym) return;
       if (siteId && p.site && p.site !== siteId) return;
       r[p.type] = (r[p.type] || 0) + num(p.amount);
     });
@@ -940,7 +953,7 @@
       '<label class="f"><span>Ad soyad *</span><input name="name" value="' + esc(w.name) + '"></label>' +
       '<div class="two"><label class="f"><span>Telefon</span><input type="tel" name="phone" value="' + esc(w.phone) + '"></label>' +
       '<label class="f"><span>TC kimlik no</span><input inputmode="numeric" maxlength="11" name="tc" value="' + esc(w.tc) + '"></label></div>' +
-      '<div class="two"><label class="f"><span>Görev</span><select name="role">' + ROLES.map(function (r) { return '<option' + (r === w.role ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select></label>' +
+      '<div class="two"><label class="f"><span>Sınıf (usta, yardımcı…)</span><select name="role">' + (w.role && ROLES.indexOf(w.role) < 0 ? [w.role] : []).concat(ROLES).map(function (r) { return '<option' + (r === w.role ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select></label>' +
       '<label class="f"><span>Varsayılan şantiye</span><select name="site"><option value="">—</option>' + siteOptions(w.site, '', true) + '</select></label></div>' +
       '<div class="two"><label class="f"><span>Ücret tipi</span><select name="payType"><option value="daily"' + (w.payType !== 'monthly' ? ' selected' : '') + '>Günlük yevmiye</option><option value="monthly"' + (w.payType === 'monthly' ? ' selected' : '') + '>Aylık maaş</option></select></label>' +
       '<label class="f"><span>Ücret (' + esc(db.settings.currency) + ') *</span><input type="number" inputmode="decimal" name="wage" value="' + esc(w.wage || '') + '"></label></div>' +
@@ -983,21 +996,25 @@
     }
     ym = ym || thisMonth();
     var r = workerMonth(w, ym);
-    var pays = db.payments.filter(function (p) { return p.worker === id && p.date.slice(0, 7) === ym; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    var pays = db.payments.filter(function (p) { return p.worker === id && payMonth(p) === ym; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
     var h = '<div class="row" style="margin-bottom:8px"><div class="avatar">' + esc(initials(w.name)) + '</div><div class="grow"><div class="bold">' + esc(w.role || '') + ' · ' + esc(siteLabel(w.id)) + '</div>' +
       '<div class="muted">' + (w.payType === 'monthly' ? 'Aylık maaş ' : 'Günlük yevmiye ') + money(num(w.wage)) + ' · Mesai ' + money(otRate(w)) + '/saat</div></div>' +
       (w.phone ? '<button class="btn sm ghost" data-call>📞</button>' : '') + '</div>' +
       '<div class="datebar"><button class="btn ghost" data-m="-1">‹</button><div class="grow bold" style="text-align:center">' + monthLabel(ym) + '</div><button class="btn ghost" data-m="1">›</button></div>' +
+      (payStatus(r).k !== 'none' ? '<p style="margin:0 0 8px"><span class="chip ' + payStatus(r).cls + '">' + (payStatus(r).k === 'paid' ? '✓ ' : '') + payStatus(r).label + '</span></p>' : '') +
       summaryTable(r) +
       '<h3 style="margin-top:16px">Ödemeler</h3>' +
       (pays.length ? pays.map(function (p) {
         return '<div class="list-item" data-pay="' + p.id + '"><div class="grow"><div>' + PAY_TYPES[p.type] + '</div><div class="muted small">' + shortDate(p.date) + (p.note ? ' · ' + esc(p.note) : '') + '</div></div><div class="bold">' + money(num(p.amount)) + '</div></div>';
       }).join('') : '<p class="muted">Bu ay ödeme yok.</p>') +
-      '<div class="btn-row"><button class="btn ghost" data-share>Paylaş</button><button class="btn ghost" data-edit>Düzenle</button><button class="btn" data-addpay>+ Ödeme</button></div>';
+      '<div class="btn-row"><button class="btn ghost" data-share>Paylaş</button>' + (window.AndroidApp ? '' : '<button class="btn ghost" data-pdf>PDF</button>') + '<button class="btn ghost" data-edit>Düzenle</button>' +
+      (r.balance > 0.004 ? '<button class="btn" data-settle>Öde</button>' : '<button class="btn" data-addpay>+ Ödeme</button>') + '</div>';
     openSheet(w.name, h, function (b) {
       $$('[data-m]', b).forEach(function (x) { x.onclick = function () { workerDetail(id, addMonths(ym, +x.dataset.m)); }; });
       $('[data-edit]', b).onclick = function () { workerForm(id); };
-      $('[data-addpay]', b).onclick = function () { paymentForm(null, id); };
+      var ap = $('[data-addpay]', b); if (ap) ap.onclick = function () { paymentForm(null, id); };
+      var se = $('[data-settle]', b); if (se) se.onclick = function () { settleForm(id, ym, ''); };
+      var pd = $('[data-pdf]', b); if (pd) pd.onclick = function () { workerPdf(w, ym); };
       if (w.phone) $('[data-call]', b).onclick = function () { callPhone(w.phone); };
       $$('[data-pay]', b).forEach(function (x) { x.onclick = function () { paymentForm(x.dataset.pay); }; });
       $('[data-share]', b).onclick = function () { shareText(w.name + ' – ' + monthLabel(ym), summaryText(w, ym, r)); };
@@ -1388,11 +1405,23 @@
       font(opt.bold, opt.size || 8.5, opt.color);
       var x = M;
       o.cols.forEach(function (c, i) {
-        var t = fit(cells[i], c[1] - 3);
+        var cell = cells[i], col = null;
+        if (cell && typeof cell === 'object') { col = cell.c; cell = cell.t; }
+        if (col) font(true, opt.size || 8.5, col);
+        var t = fit(cell, c[1] - 3);
         if (c[2] === 'r') doc.text(t, x + c[1] - 1.5, y + RH - 2.3, { align: 'right' });
         else doc.text(t, x + 1.5, y + RH - 2.3);
+        if (col) font(opt.bold, opt.size || 8.5, opt.color);
         x += c[1];
       });
+      y += RH;
+    }
+    // Grup başlığı satırı (ör. "Usta (3 kişi)" ya da şantiye adı): tam genişlik, sağda ara toplam
+    function groupRow(g) {
+      doc.setFillColor(254, 243, 199); doc.rect(M, y, W, RH, 'F');
+      font(true, 9, [120, 53, 15]);
+      doc.text(fit(g.g, W * 0.65), M + 1.5, y + RH - 2.3);
+      if (g.r) doc.text(fit(g.r, W * 0.33), M + W - 1.5, y + RH - 2.3, { align: 'right' });
       y += RH;
     }
     function head() { row(o.cols.map(function (c) { return c[0]; }), { fill: [30, 58, 138], bold: true, color: [255, 255, 255] }); }
@@ -1414,9 +1443,11 @@
       y += 21;
     }
     head();
-    o.body.forEach(function (r, i) {
-      if (y + RH > PH - 18) { doc.addPage(); y = M; head(); }
-      row(r, { fill: i % 2 ? [241, 245, 249] : null });
+    var zebra = 0;
+    o.body.forEach(function (r) {
+      if (y + RH * (r.g ? 2 : 1) > PH - 18) { doc.addPage(); y = M; head(); }
+      if (r.g) { groupRow(r); zebra = 0; return; }
+      row(r, { fill: zebra++ % 2 ? [241, 245, 249] : null });
     });
     if (o.foot) {
       if (y + RH > PH - 18) { doc.addPage(); y = M; head(); }
@@ -1460,20 +1491,26 @@
   }
 
   // ---------- REPORTS ----------
+  var PF_PDF = { paid: [22, 128, 61], part: [180, 83, 9], unpaid: [200, 30, 40] };
   VIEWS.reports = function (el) {
     var ym = state.repMonth, sid = state.repSite;
-    setActions('<button class="icon-btn" data-a="print" aria-label="PDF">&#128438;</button><button class="icon-btn" data-a="csv" aria-label="Excel">&#8681;</button><button class="icon-btn" data-a="share" aria-label="Paylaş">&#8682;</button>');
+    setActions('<button class="top-btn" data-a="print">PDF</button><button class="top-btn ghost" data-a="csv">Excel</button><button class="icon-btn" data-a="share" aria-label="Paylaş">' + svgI('<path d="M12 3v12"/><path d="M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/>') + '</button>');
     var h = seg([['workers', 'Personel hakediş'], ['sites', 'Şantiye maliyet']], state.repMode, 'data-mode') +
       '<div class="no-print"><div class="datebar"><button class="btn ghost" data-m="-1">‹</button><input type="month" id="rMonth" value="' + ym + '"><button class="btn ghost" data-m="1">›</button></div>' +
-      '<select id="rSite" style="margin-bottom:10px">' + siteOptions(sid, 'Tüm şantiyeler') + '</select></div>' +
+      '<select id="rSite" style="margin-bottom:10px">' + siteOptions(sid, 'Tüm şantiyeler') + '</select>' +
+      (state.repMode === 'workers' ? seg([['all', 'Tümü'], ['unpaid', 'Ödenmedi'], ['paid', 'Ödendi']], state.repPay || 'all', 'data-pf') : '') + '</div>' +
       '<div class="print-head"><h2 style="margin:0">' + esc(db.settings.company) + '</h2><div>' + (state.repMode === 'workers' ? 'Personel hakediş raporu' : 'Şantiye maliyet raporu') + ' · ' + monthLabel(ym) + (sid ? ' · ' + esc(siteName(sid)) : '') + '</div></div>';
-    var report = state.repMode === 'workers' ? workerReport(ym, sid) : siteReport(ym, sid);
+    var report = state.repMode === 'workers' ? workerReport(ym, sid, state.repPay || 'all') : siteReport(ym, sid);
     el.innerHTML = h + report.html;
     $$('[data-mode]', el).forEach(function (b) { b.onclick = function () { state.repMode = b.dataset.mode; render(); }; });
+    $$('[data-pf]', el).forEach(function (b) { b.onclick = function () { state.repPay = b.dataset.pf; render(); }; });
     $('#rMonth').onchange = function () { if (this.value) { state.repMonth = this.value; render(); } };
     $$('[data-m]', el).forEach(function (b) { b.onclick = function () { state.repMonth = addMonths(state.repMonth, +b.dataset.m); render(); }; });
     $('#rSite').onchange = function () { state.repSite = this.value; render(); };
     $$('[data-wid]', el).forEach(function (b) { b.onclick = function () { workerDetail(b.dataset.wid, ym); }; });
+    $$('[data-pay]', el).forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); settleForm(b.dataset.pay, ym, b.dataset.ps || ''); }; });
+    $$('[data-paid]', el).forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); paidSheet(b.dataset.paid, ym, b.dataset.ps || ''); }; });
+    var all = $('[data-payall]', el); if (all) all.onclick = function () { settleAll(report.unpaid, ym, sid); };
     var fname = (state.repMode === 'workers' ? 'hakedis_' : 'maliyet_') + ym + (sid ? '_' + siteName(sid).replace(/[^\wğüşöçıİĞÜŞÖÇ]+/g, '_') : '');
     $$('[data-a]', $('#topActions')).forEach(function (b) {
       b.onclick = function () {
@@ -1486,54 +1523,116 @@
       };
     });
   };
-  function workerReport(ym, sid) {
-    var ws = db.workers.slice().sort(byName).map(function (w) { return { w: w, r: workerMonth(w, ym, sid) }; })
+  function wageLabel(w) { return w.payType === 'monthly' ? 'Aylık ' + money(num(w.wage)) : 'Yevmiye ' + money(num(w.wage)); }
+  function statusChip(w, r, siteId) {
+    var sa = ' data-ps="' + (siteId || '') + '"';
+    var st = payStatus(r);
+    if (st.k === 'none') return '';
+    if (st.k === 'paid') return '<button class="chip green chip-btn"' + sa + ' data-paid="' + w.id + '">✓ Ödendi</button>';
+    return '<span class="chip ' + st.cls + '">' + st.label + '</span>' + (isAdmin() ? '<button class="btn sm pay-btn no-print"' + sa + ' data-pay="' + w.id + '">Öde</button>' : '');
+  }
+  // Bir personelin satırı: ad, sınıf/yevmiye, gün, tutar, ödeme durumu
+  function workerRow(w, r, amount, siteId) {
+    return '<div class="wrow" data-wid="' + w.id + '"><div class="grow" style="min-width:0"><div class="bold ellipsis">' + esc(w.name) + '</div>' +
+      '<div class="muted small">' + wageLabel(w) + ' · ' + fmtN(r.paidDays) + ' gün' + (r.otHours ? ' + ' + fmtN(r.otHours) + ' sa' : '') + '</div>' +
+      (r.paid > 0.004 && r.balance > 0.004 ? '<div class="muted small">Ödenen ' + money(r.paid) + ' · <span class="neg">Kalan ' + money(r.balance) + '</span></div>' : '') +
+      '</div><div class="wr-r"><div class="bold">' + money(amount) + '</div><div class="wr-st">' + statusChip(w, r, siteId) + '</div></div></div>';
+  }
+  function groupByRole(list) { // list: [{w, r}] → [{role, items}]
+    var g = {}, order = [];
+    list.forEach(function (x) { var k = roleOf(x.w); if (!g[k]) { g[k] = []; order.push(k); } g[k].push(x); });
+    order.sort(function (a, b) { return roleRank(a) - roleRank(b) || a.localeCompare(b, 'tr'); });
+    return order.map(function (k) { return { role: k, items: g[k] }; });
+  }
+  function workerReport(ym, sid, pf) {
+    var allWs = db.workers.slice().sort(byRoleName).map(function (w) { return { w: w, r: workerMonth(w, ym, sid) }; })
       .filter(function (x) { var r = x.r; return r.paidDays || r.otHours || r.paid || r.prim || r.kesinti || r.X || r.I || r.R || r.H || (x.w.active && (!sid || x.w.site === sid)); });
-    var tot = { days: 0, ot: 0, earned: 0, paid: 0, bal: 0 };
-    var rows = [['Personel', 'Görev', 'Ücret tipi', 'Ücret', 'Tam', 'Yarım', 'Gelmedi', 'İzinli', 'Raporlu', 'Tatil', 'Ücretli gün', 'Mesai saat', 'Gün tutarı', 'Mesai tutarı', 'Prim', 'Kesinti', 'Hakediş', 'Avans', 'Ödenen', 'Kalan', 'IBAN']];
-    var text = db.settings.company + ' – ' + monthLabel(ym) + ' hakediş' + (sid ? ' (' + siteName(sid) + ')' : '') + '\n\n';
-    var pb = [];
-    var body = ws.map(function (x) {
-      var w = x.w, r = x.r;
-      pb.push([w.name + (w.role ? ' (' + w.role + ')' : ''), fmtN(r.paidDays), r.otHours ? fmtN(r.otHours) : '–', money(r.earned), r.avans ? money(r.avans) : '–', r.odeme ? money(r.odeme) : '–', money(r.balance)]);
-      tot.days += r.paidDays; tot.ot += r.otHours; tot.earned += r.earned; tot.paid += r.paid; tot.bal += r.balance;
-      rows.push([w.name, w.role || '', w.payType === 'monthly' ? 'Aylık' : 'Günlük', csvNum(num(w.wage)), r.T, r.Y, r.X, r.I, r.R, r.H, csvNum(r.paidDays), csvNum(r.otHours), csvNum(r.base), csvNum(r.ot), csvNum(r.prim), csvNum(r.kesinti), csvNum(r.earned), csvNum(r.avans), csvNum(r.odeme), csvNum(r.balance), w.iban || '']);
-      text += '• ' + w.name + ': ' + round2(r.paidDays) + ' gün' + (r.otHours ? ' + ' + round2(r.otHours) + ' sa mesai' : '') + ' → ' + money(r.earned) + ' | ödenen ' + money(r.paid) + ' | kalan ' + money(r.balance) + '\n';
-      return '<tr data-wid="' + w.id + '"><td><div class="bold">' + esc(w.name) + '</div><div class="muted small">' + r.T + 'T ' + r.Y + 'Y ' + r.X + 'X' + (r.I ? ' ' + r.I + 'İ' : '') + (r.R ? ' ' + r.R + 'R' : '') + '</div></td><td>' + round2(r.paidDays) + (r.otHours ? '<div class="muted small">+' + round2(r.otHours) + 'sa</div>' : '') + '</td><td>' + money(r.earned) + '</td><td>' + money(r.paid) + '</td><td class="bold ' + (r.balance > 0.004 ? 'neg' : '') + '">' + money(r.balance) + '</td></tr>';
-    }).join('');
-    rows.push(['TOPLAM', '', '', '', '', '', '', '', '', '', csvNum(tot.days), csvNum(tot.ot), '', '', '', '', csvNum(tot.earned), '', csvNum(tot.paid), csvNum(tot.bal), '']);
-    text += '\nToplam hakediş: ' + money(tot.earned) + '\nToplam ödenen: ' + money(tot.paid) + '\nToplam kalan: ' + money(tot.bal);
-    var html = '<div class="stats"><div class="stat blue"><div class="l">Toplam hakediş</div><div class="v" style="font-size:18px">' + money(tot.earned) + '</div></div>' +
-      '<div class="stat"><div class="l">Kalan ödenecek</div><div class="v" style="font-size:18px">' + money(tot.bal) + '</div></div></div>' +
-      (ws.length ? '<div class="card" style="padding:8px 10px"><table class="rep"><thead><tr><th>Personel</th><th>Gün</th><th>Hakediş</th><th>Ödenen</th><th>Kalan</th></tr></thead><tbody>' + body +
-        '</tbody><tfoot><tr><td>Toplam</td><td>' + round2(tot.days) + '</td><td>' + money(tot.earned) + '</td><td>' + money(tot.paid) + '</td><td>' + money(tot.bal) + '</td></tr></tfoot></table></div><p class="muted small no-print">Satıra dokunarak personel detayını açın. Üstteki simgelerle PDF / Excel (CSV) alabilir veya paylaşabilirsiniz.</p>'
-        : emptyBox('📊', 'Bu ay için kayıt yok.'));
-    var tav = 0, tod = 0; ws.forEach(function (x) { tav += x.r.avans; tod += x.r.odeme; });
-    var pdf = { title: 'Personel hakediş raporu', sign: true,
-      cols: [['Personel', 56, 'l'], ['Gün', 14, 'r'], ['Mesai sa', 16, 'r'], ['Hakediş', 26, 'r'], ['Avans', 23, 'r'], ['Ödeme', 23, 'r'], ['Kalan', 24, 'r']],
-      body: pb, foot: ['Toplam (' + ws.length + ' kişi)', fmtN(tot.days), tot.ot ? fmtN(tot.ot) : '–', money(tot.earned), money(tav), money(tod), money(tot.bal)],
+    var all = { earned: 0, paid: 0, bal: 0, nPaid: 0, nUnpaid: 0 };
+    allWs.forEach(function (x) {
+      all.earned += x.r.earned; all.paid += x.r.paid; all.bal += Math.max(0, x.r.balance);
+      var k = payStatus(x.r).k; if (k === 'paid') all.nPaid++; else if (k !== 'none') all.nUnpaid++;
+    });
+    var ws = allWs.filter(function (x) {
+      var k = payStatus(x.r).k;
+      return pf === 'paid' ? k === 'paid' : pf === 'unpaid' ? (k === 'unpaid' || k === 'part') : true;
+    });
+    var unpaid = ws.filter(function (x) { var k = payStatus(x.r).k; return k === 'unpaid' || k === 'part'; }).map(function (x) { return x.w.id; });
+    var unpaidSum = 0; ws.forEach(function (x) { if (unpaid.indexOf(x.w.id) >= 0) unpaidSum += x.r.balance; });
+    var tot = { days: 0, ot: 0, earned: 0, paid: 0, bal: 0, av: 0, od: 0 };
+    var rows = [['Personel', 'Sınıf', 'Ücret tipi', 'Ücret', 'Tam', 'Yarım', 'Gelmedi', 'İzinli', 'Raporlu', 'Tatil', 'Ücretli gün', 'Mesai saat', 'Gün tutarı', 'Mesai tutarı', 'Prim', 'Kesinti', 'Hakediş', 'Avans', 'Ödenen', 'Kalan', 'Durum', 'IBAN']];
+    var text = db.settings.company + ' – ' + monthLabel(ym) + ' hakediş' + (sid ? ' (' + siteName(sid) + ')' : '') + '\n';
+    var pb = [], html = '';
+    groupByRole(ws).forEach(function (g) {
+      var gs = { days: 0, earned: 0 };
+      g.items.forEach(function (x) { gs.days += x.r.paidDays; gs.earned += x.r.earned; });
+      pb.push({ g: g.role + ' (' + g.items.length + ' kişi · ' + fmtN(gs.days) + ' gün)', r: money(gs.earned) });
+      text += '\n*' + g.role + '*\n';
+      html += '<div class="card grp"><div class="grp-h"><span class="bold">' + esc(g.role) + '</span><span class="muted small">' + g.items.length + ' kişi · ' + fmtN(gs.days) + ' gün · ' + money(gs.earned) + '</span></div>';
+      g.items.forEach(function (x) {
+        var w = x.w, r = x.r, st = payStatus(r);
+        tot.days += r.paidDays; tot.ot += r.otHours; tot.earned += r.earned; tot.paid += r.paid; tot.bal += r.balance; tot.av += r.avans; tot.od += r.odeme;
+        html += workerRow(w, r, r.earned, sid);
+        pb.push([w.name, w.payType === 'monthly' ? fmtN(num(w.wage)) + '/ay' : money(num(w.wage)), fmtN(r.paidDays), r.otHours ? fmtN(r.otHours) : '–', money(r.earned), r.paid ? money(r.paid) : '–', money(r.balance), { t: st.k === 'none' ? '–' : st.label, c: PF_PDF[st.k] }]);
+        rows.push([w.name, roleOf(w), w.payType === 'monthly' ? 'Aylık' : 'Günlük', csvNum(num(w.wage)), r.T, r.Y, r.X, r.I, r.R, r.H, csvNum(r.paidDays), csvNum(r.otHours), csvNum(r.base), csvNum(r.ot), csvNum(r.prim), csvNum(r.kesinti), csvNum(r.earned), csvNum(r.avans), csvNum(r.odeme), csvNum(r.balance), st.k === 'none' ? '' : st.label, w.iban || '']);
+        text += '• ' + w.name + ' (' + wageLabel(w).toLocaleLowerCase('tr-TR') + '): ' + fmtN(r.paidDays) + ' gün' + (r.otHours ? ' + ' + fmtN(r.otHours) + ' sa mesai' : '') + ' → ' + money(r.earned) + (st.k === 'none' ? '' : ' – ' + st.label.toLocaleUpperCase('tr-TR')) + (st.k === 'part' ? ' (kalan ' + money(r.balance) + ')' : '') + '\n';
+      });
+      html += '</div>';
+    });
+    rows.push(['TOPLAM', '', '', '', '', '', '', '', '', '', csvNum(tot.days), csvNum(tot.ot), '', '', '', '', csvNum(tot.earned), csvNum(tot.av), csvNum(tot.od), csvNum(tot.bal), '', '']);
+    text += '\nToplam hakediş: ' + money(tot.earned) + '\nÖdenen: ' + money(tot.paid) + '\nKalan: ' + money(tot.bal);
+    var stats = '<div class="stats"><div class="stat blue"><div class="l">Toplam hakediş</div><div class="v" style="font-size:18px">' + money(all.earned) + '</div><div class="l">' + allWs.length + ' kişi</div></div>' +
+      '<div class="stat"><div class="l">Kalan ödenecek</div><div class="v ' + (all.bal > 0.004 ? 'neg' : 'pos') + '" style="font-size:18px">' + money(all.bal) + '</div><div class="l"><span class="pos">' + all.nPaid + ' ödendi</span> · <span class="neg">' + all.nUnpaid + ' ödenmedi</span></div></div></div>';
+    html = stats + (ws.length ? html +
+      '<div class="card tot-row"><span class="bold">Toplam (' + ws.length + ' kişi · ' + fmtN(tot.days) + ' gün)</span><span class="bold">' + money(tot.earned) + '</span></div>' +
+      (isAdmin() && unpaid.length > 1 ? '<button class="btn block no-print" data-payall style="margin-bottom:10px">Hepsini öde · ' + unpaid.length + ' kişi · ' + money(unpaidSum) + '</button>' : '') +
+      '<p class="muted small no-print">"Öde"ye basınca kalan tutar ödendi olarak kaydedilir. "✓ Ödendi"ye basarak geri alabilirsiniz. Satıra dokunursanız personelin detayı açılır.</p>'
+      : emptyBox('📊', pf === 'all' ? 'Bu ay için kayıt yok.' : pf === 'paid' ? 'Bu ay ödenmiş hakediş yok.' : 'Ödenmemiş hakediş kalmadı. 👍'));
+    var pdf = { title: 'Personel hakediş raporu' + (pf === 'unpaid' ? ' (ödenmeyenler)' : pf === 'paid' ? ' (ödenenler)' : ''), sign: true,
+      cols: [['Personel', 46, 'l'], ['Yevmiye', 22, 'r'], ['Gün', 12, 'r'], ['Mesai', 12, 'r'], ['Hakediş', 25, 'r'], ['Ödenen', 23, 'r'], ['Kalan', 23, 'r'], ['Durum', 19, 'l']],
+      body: pb, foot: ['Toplam (' + ws.length + ' kişi)', '', fmtN(tot.days), tot.ot ? fmtN(tot.ot) : '–', money(tot.earned), money(tot.paid), money(tot.bal), ''],
       summary: [['Toplam hakediş', money(tot.earned)], ['Ödenen', money(tot.paid)], ['Kalan ödenecek', money(tot.bal)]],
-      note: 'Hakediş = gün tutarı + mesai + prim - kesinti. Kalan = hakediş - avans - ödeme.' };
-    return { html: html, rows: rows, text: text, pdf: pdf };
+      note: 'Hakediş = yevmiye × gün + mesai + prim - kesinti. Kalan = hakediş - avans - ödeme. Personel sınıfa göre (usta, kalfa, yardımcı, çırak…) gruplanmıştır.' };
+    return { html: html, rows: rows, text: text, pdf: pdf, unpaid: unpaid };
   }
   function siteReport(ym, sid) {
     var list = sid ? db.sites.filter(function (s) { return s.id === sid; }) : db.sites.slice().sort(byName);
     var rows = [['Şantiye', 'Yevmiye (gün)', 'Mesai (saat)', 'İşçilik', 'Gider', 'Toplam maliyet']];
+    var wrows = [[], ['Şantiye', 'Personel', 'Sınıf', 'Yevmiye', 'Gün', 'Mesai saat', 'İşçilik', 'Durum']];
     var tot = { labor: 0, exp: 0, total: 0, days: 0 };
-    var text = db.settings.company + ' – ' + monthLabel(ym) + ' şantiye maliyetleri\n\n';
+    var text = db.settings.company + ' – ' + monthLabel(ym) + ' şantiye maliyetleri\n';
     var body = '', detail = '', pb = [];
     list.forEach(function (s) {
       var m = siteMonth(s.id, ym);
       if (!m.total && s.status === 'closed') return;
+      if (!m.total && !sid) return;
       tot.labor += m.labor; tot.exp += m.exp; tot.total += m.total; tot.days += m.days;
       rows.push([s.name, csvNum(m.days), csvNum(m.ot), csvNum(m.labor), csvNum(m.exp), csvNum(m.total)]);
-      pb.push([s.name, fmtN(m.days), money(m.labor), money(m.exp), money(m.total)]);
-      text += '• ' + s.name + ': işçilik ' + money(m.labor) + ' + gider ' + money(m.exp) + ' = ' + money(m.total) + '\n';
-      body += '<tr><td><div class="bold">' + esc(s.name) + '</div><div class="muted small">' + round2(m.days) + ' yevmiye</div></td><td>' + money(m.labor) + '</td><td>' + money(m.exp) + '</td><td class="bold">' + money(m.total) + '</td></tr>';
-      var cats = Object.keys(m.byCat);
-      if (sid && cats.length) {
-        detail += '<div class="card"><h3>Gider dağılımı</h3><table class="rep">' + cats.sort(function (a, b) { return m.byCat[b] - m.byCat[a]; }).map(function (c) { return '<tr><td>' + esc(c) + '</td><td>' + money(m.byCat[c]) + '</td></tr>'; }).join('') + '</table></div>';
+      text += '\n*' + s.name + '*: işçilik ' + money(m.labor) + ' + gider ' + money(m.exp) + ' = ' + money(m.total) + '\n';
+      body += '<tr><td><div class="bold">' + esc(s.name) + '</div><div class="muted small">' + fmtN(m.days) + ' yevmiye</div></td><td>' + money(m.labor) + '</td><td>' + money(m.exp) + '</td><td class="bold">' + money(m.total) + '</td></tr>';
+      // İşçilik dağılımı: kim, hangi sınıf, kaç gün, yevmiyesi ne
+      var ws = db.workers.map(function (w) { return { w: w, r: workerMonth(w, ym, s.id) }; })
+        .filter(function (x) { return x.r.paidDays || x.r.otHours || x.r.prim || x.r.kesinti; });
+      pb.push({ g: s.name + ' · ' + fmtN(m.days) + ' yevmiye', r: 'Toplam ' + money(m.total) });
+      var card = '<div class="card grp"><div class="grp-h"><span class="bold">' + esc(s.name) + ' · işçilik</span><span class="muted small">' + ws.length + ' kişi · ' + money(m.labor) + '</span></div>';
+      groupByRole(ws).forEach(function (g) {
+        var gs = { days: 0, amt: 0 };
+        g.items.forEach(function (x) { gs.days += x.r.paidDays; gs.amt += x.r.earned; });
+        card += '<div class="grp-sub"><span>' + esc(g.role) + ' (' + g.items.length + ')</span><span>' + fmtN(gs.days) + ' gün · ' + money(gs.amt) + '</span></div>';
+        g.items.forEach(function (x) {
+          var w = x.w, r = x.r, st = payStatus(r);
+          card += workerRow(w, r, r.earned, s.id);
+          pb.push([w.name, roleOf(w), w.payType === 'monthly' ? fmtN(num(w.wage)) + '/ay' : money(num(w.wage)), fmtN(r.paidDays), r.otHours ? fmtN(r.otHours) : '–', money(r.earned), { t: st.k === 'none' ? '–' : st.label, c: PF_PDF[st.k] }]);
+          wrows.push([s.name, w.name, roleOf(w), csvNum(num(w.wage)), csvNum(r.paidDays), csvNum(r.otHours), csvNum(r.earned), st.k === 'none' ? '' : st.label]);
+          text += '• ' + w.name + ' (' + roleOf(w) + ', ' + wageLabel(w).toLocaleLowerCase('tr-TR') + '): ' + fmtN(r.paidDays) + ' gün → ' + money(r.earned) + (st.k === 'none' ? '' : ' – ' + st.label) + '\n';
+        });
+      });
+      if (!ws.length) card += '<p class="muted">Bu ay bu şantiyede puantaj kaydı yok.</p>';
+      var cats = Object.keys(m.byCat).sort(function (a, b) { return m.byCat[b] - m.byCat[a]; });
+      if (m.exp) {
+        card += '<div class="grp-sub"><span>Giderler</span><span>' + money(m.exp) + '</span></div>' + cats.map(function (c) { return '<div class="wrow"><div class="grow">' + esc(c) + '</div><div class="bold">' + money(m.byCat[c]) + '</div></div>'; }).join('');
+        pb.push(['Giderler: ' + cats.join(', '), '', '', '', '', money(m.exp), '']);
       }
+      detail += card + '</div>';
       if (sid && num(s.budget)) {
         var spentAll = 0;
         db.expenses.forEach(function (x) { if (x.site === s.id) spentAll += num(x.amount); });
@@ -1545,17 +1644,112 @@
       }
     });
     rows.push(['TOPLAM', csvNum(tot.days), '', csvNum(tot.labor), csvNum(tot.exp), csvNum(tot.total)]);
+    rows = rows.concat(wrows);
     text += '\nToplam: ' + money(tot.total);
+    var nSites = body.split('<tr>').length - 1;
     var html = '<div class="stats"><div class="stat blue"><div class="l">Toplam maliyet</div><div class="v" style="font-size:18px">' + money(tot.total) + '</div></div>' +
       '<div class="stat"><div class="l">İşçilik / Gider</div><div class="v" style="font-size:15px">' + money(tot.labor) + '<br>' + money(tot.exp) + '</div></div></div>' +
-      (body ? '<div class="card" style="padding:8px 10px"><table class="rep"><thead><tr><th>Şantiye</th><th>İşçilik</th><th>Gider</th><th>Toplam</th></tr></thead><tbody>' + body + '</tbody>' +
-        (list.length > 1 ? '<tfoot><tr><td>Toplam</td><td>' + money(tot.labor) + '</td><td>' + money(tot.exp) + '</td><td>' + money(tot.total) + '</td></tr></tfoot>' : '') + '</table></div>' + detail
+      (body ? (nSites > 1 ? '<div class="card" style="padding:8px 10px"><table class="rep"><thead><tr><th>Şantiye</th><th>İşçilik</th><th>Gider</th><th>Toplam</th></tr></thead><tbody>' + body + '</tbody>' +
+        '<tfoot><tr><td>Toplam</td><td>' + money(tot.labor) + '</td><td>' + money(tot.exp) + '</td><td>' + money(tot.total) + '</td></tr></tfoot></table></div>' : '') + detail
         : emptyBox('🏗', 'Bu ay için kayıt yok.'));
     var pdf = { title: 'Şantiye maliyet raporu',
-      cols: [['Şantiye', 62, 'l'], ['Yevmiye', 20, 'r'], ['İşçilik', 33, 'r'], ['Gider', 33, 'r'], ['Toplam', 34, 'r']],
-      body: pb, foot: ['Toplam', fmtN(tot.days), money(tot.labor), money(tot.exp), money(tot.total)],
-      summary: [['Toplam maliyet', money(tot.total)], ['İşçilik', money(tot.labor)], ['Gider', money(tot.exp)]] };
-    return { html: html, rows: rows, text: text, pdf: pdf };
+      cols: [['Personel', 52, 'l'], ['Sınıf', 24, 'l'], ['Yevmiye', 24, 'r'], ['Gün', 14, 'r'], ['Mesai', 14, 'r'], ['Tutar', 32, 'r'], ['Durum', 22, 'l']],
+      body: pb, foot: ['Toplam', '', '', fmtN(tot.days), '', money(tot.total), ''],
+      summary: [['Toplam maliyet', money(tot.total)], ['İşçilik', money(tot.labor)], ['Gider', money(tot.exp)]],
+      note: 'Her şantiyenin altında o ay çalışan personel, sınıfı, yevmiyesi ve çalıştığı gün sayısı yer alır. Durum: o personelin bu şantiyedeki hakedişinin ödenip ödenmediği.' };
+    return { html: html, rows: rows, text: text, pdf: pdf, unpaid: [] };
+  }
+
+  // ---------- Ödeme: "Öde" / "Ödendi" ----------
+  function settleDate(ym) { return thisMonth() === ym ? today() : (ym < thisMonth() ? today() : ym + '-01'); }
+  function settleDoc(w, ym, sid, amount, method) {
+    return { date: settleDate(ym), worker: w.id, type: 'odeme', amount: round2(amount), method: method || 'Nakit',
+      note: 'Hakediş ödemesi – ' + monthLabel(ym), site: sid || w.site || '', for: ym, settle: ym, created: Date.now() };
+  }
+  function settleForm(wid, ym, sid) {
+    var w = worker(wid); if (!w || !isAdmin()) return;
+    var r = workerMonth(w, ym, sid);
+    openSheet('Öde – ' + w.name,
+      '<table class="rep"><tr><td>' + esc(roleOf(w)) + ' · ' + wageLabel(w) + '</td><td>' + fmtN(r.paidDays) + ' gün</td></tr>' +
+      '<tr><td>Hakediş (' + monthLabel(ym) + (sid ? ', ' + esc(siteName(sid)) : '') + ')</td><td>' + money(r.earned) + '</td></tr>' +
+      '<tr><td>Daha önce ödenen / avans</td><td>' + money(r.paid) + '</td></tr>' +
+      '<tr><td class="bold">Kalan</td><td class="bold neg">' + money(r.balance) + '</td></tr></table>' +
+      '<div class="two" style="margin-top:12px"><label class="f"><span>Ödenecek tutar</span><input type="number" inputmode="decimal" name="amount" value="' + round2(r.balance) + '"></label>' +
+      '<label class="f"><span>Ödeme şekli</span><select name="method"><option>Nakit</option><option>Havale/EFT</option><option>Kart</option></select></label></div>' +
+      (w.iban ? '<p class="muted small">IBAN: ' + esc(w.iban) + '</p>' : '') +
+      '<p class="muted small">Tutarın tamamı ödenirse "Ödendi", bir kısmı ödenirse "Kısmen" görünür.</p>' +
+      '<div class="btn-row"><button class="btn ghost" data-no>Vazgeç</button><button class="btn" data-yes>Ödendi olarak kaydet</button></div>',
+      function (b) {
+        $('[data-no]', b).onclick = closeSheet;
+        $('[data-yes]', b).onclick = function () {
+          var v = formVals(b);
+          if (!(num(v.amount) > 0)) { toast('Tutar girin'); return; }
+          saveDoc('payments', settleDoc(w, ym, sid, num(v.amount), v.method));
+          closeSheet(); toast(w.name + ': ödendi olarak kaydedildi');
+        };
+      });
+  }
+  function settleAll(ids, ym, sid) {
+    var items = ids.map(function (id) { var w = worker(id); return w ? { w: w, r: workerMonth(w, ym, sid) } : null; })
+      .filter(function (x) { return x && x.r.balance > 0.004; });
+    if (!items.length) return;
+    var sum = 0; items.forEach(function (x) { sum += x.r.balance; });
+    openSheet('Hepsini öde',
+      '<p>' + items.length + ' kişinin ' + monthLabel(ym) + ' kalan hakedişi ödendi olarak kaydedilecek:</p>' +
+      '<div class="card" style="padding:6px 10px">' + items.map(function (x) { return '<div class="wrow"><div class="grow">' + esc(x.w.name) + ' <span class="muted small">' + esc(roleOf(x.w)) + '</span></div><div class="bold">' + money(x.r.balance) + '</div></div>'; }).join('') +
+      '<div class="wrow"><div class="grow bold">Toplam</div><div class="bold">' + money(sum) + '</div></div></div>' +
+      '<div class="btn-row"><button class="btn ghost" data-no>Vazgeç</button><button class="btn" data-yes>Hepsi ödendi</button></div>',
+      function (b) {
+        $('[data-no]', b).onclick = closeSheet;
+        $('[data-yes]', b).onclick = function () {
+          var ops = items.map(function (x) { return ['set', dref('payments', uid()), clean(settleDoc(x.w, ym, sid, x.r.balance, 'Nakit'))]; });
+          closeSheet();
+          commitOps(ops).then(function () { toast(items.length + ' kişi ödendi olarak kaydedildi'); }).catch(fail);
+        };
+      });
+  }
+  // "✓ Ödendi"ye basınca: o ayın ödemelerini göster, "Ödenmedi" olarak geri alma
+  function paidSheet(wid, ym, sid) {
+    var w = worker(wid); if (!w) return;
+    var pays = db.payments.filter(function (p) { return p.worker === wid && payMonth(p) === ym && (p.type === 'odeme' || p.type === 'avans') && (!sid || !p.site || p.site === sid); });
+    var auto = pays.filter(function (p) { return p.settle === ym; });
+    openSheet(w.name + ' · ' + monthLabel(ym),
+      '<p><span class="chip green">✓ Ödendi</span></p>' +
+      pays.map(function (p) { return '<div class="list-item" data-p="' + p.id + '"><div class="grow"><div>' + PAY_TYPES[p.type] + (p.method ? ' · ' + esc(p.method) : '') + '</div><div class="muted small">' + shortDate(p.date) + (p.note ? ' · ' + esc(p.note) : '') + '</div></div><div class="bold">' + money(num(p.amount)) + '</div></div>'; }).join('') +
+      (isAdmin() ? (auto.length ? '<button class="btn danger block" data-undo style="margin-top:12px">Ödenmedi olarak işaretle</button><p class="muted small">"Öde" ile girilen ' + auto.length + ' ödeme kaydı silinir.</p>'
+        : '<p class="muted small">Bu ödemeler elle girilmiş. Düzeltmek için ödemeye dokunun.</p>') : ''),
+      function (b) {
+        if (!isAdmin()) return;
+        $$('[data-p]', b).forEach(function (x) { x.onclick = function () { paymentForm(x.dataset.p); }; });
+        var u = $('[data-undo]', b);
+        if (u) u.onclick = function () {
+          closeSheet();
+          commitOps(auto.map(function (p) { return ['del', dref('payments', p.id)]; })).then(function () { toast(w.name + ': ödenmedi olarak işaretlendi'); }).catch(fail);
+        };
+      });
+  }
+
+  // ---------- Personel hakediş pusulası (tek kişi, PDF) ----------
+  function workerPdf(w, ym) {
+    var r = workerMonth(w, ym), n = daysInMonth(ym), body = [];
+    for (var d = 1; d <= n; d++) {
+      var date = ym + '-' + pad(d), e = getAtt(date, w.id);
+      if (!e || !(e.s || num(e.m))) continue;
+      var amt = dayRate(w) * unitFor(w, e.s) + otRate(w) * num(e.m);
+      body.push([shortDate(date), WD[parseYmd(date).getDay()], e.s ? STATUS[e.s].label : '–', siteName(e.site), num(e.m) ? fmtN(num(e.m)) : '–', amt ? money(amt) : '–']);
+    }
+    db.payments.filter(function (p) { return p.worker === w.id && payMonth(p) === ym; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (p, i) {
+      if (!i) body.push({ g: 'Ödemeler ve kesintiler', r: '' });
+      body.push([shortDate(p.date), '', PAY_TYPES[p.type], p.note || p.method || '', '', (p.type === 'prim' ? '+' : '-') + money(num(p.amount))]);
+    });
+    var st = payStatus(r);
+    makePdf({ title: 'Hakediş pusulası – ' + w.name, sign: true,
+      sub: monthLabel(ym) + ' · ' + roleOf(w) + ' · ' + wageLabel(w) + (w.iban ? ' · IBAN ' + w.iban : ''),
+      cols: [['Tarih', 26, 'l'], ['Gün', 16, 'l'], ['Durum', 28, 'l'], ['Şantiye / not', 62, 'l'], ['Mesai sa', 18, 'r'], ['Tutar', 32, 'r']],
+      body: body, foot: ['Toplam', '', fmtN(r.paidDays) + ' gün', '', r.otHours ? fmtN(r.otHours) : '–', money(r.earned)],
+      summary: [['Hakediş', money(r.earned)], ['Ödenen', money(r.paid)], ['Kalan · ' + (st.k === 'none' ? '–' : st.label), money(r.balance)]],
+      note: 'Tam ' + r.T + ', Yarım ' + r.Y + ', Gelmedi ' + r.X + ', İzinli ' + r.I + ', Raporlu ' + r.R + ', Tatil ' + r.H + '. Hakediş = gün tutarı ' + money(r.base) + ' + mesai ' + money(r.ot) + ' + prim ' + money(r.prim) + ' - kesinti ' + money(r.kesinti) + '.' },
+      'hakedis_' + ym + '_' + w.name.replace(/[^\wğüşöçıİĞÜŞÖÇ]+/g, '_'));
   }
 
   // ---------- WORKER: Puantajım ----------
@@ -1572,7 +1766,7 @@
       cal += '<div class="cal-d ' + (e && e.s ? 'c ' + e.s : '') + (date === today() ? ' today' : '') + '" data-date="' + date + '"><b>' + d + '</b>' + (e && e.s ? '<span>' + STATUS[e.s].short + '</span>' : '') + (e && num(e.m) ? '<i>+' + round2(num(e.m)) + '</i>' : '') + '</div>';
     }
     cal += '</div>';
-    var pays = db.payments.filter(function (p) { return p.date.slice(0, 7) === ym; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    var pays = db.payments.filter(function (p) { return payMonth(p) === ym; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
     el.innerHTML = '<div class="card row"><div class="avatar">' + esc(initials(w.name)) + '</div><div class="grow"><div class="bold">' + esc(w.name) + '</div><div class="muted small">' + esc(w.role || '') + ' · ' + esc(siteLabel(w.id)) + '</div></div></div>' +
       '<div class="datebar"><button class="btn ghost" data-m="-1">‹</button><div class="grow bold" style="text-align:center">' + monthLabel(ym) + '</div><button class="btn ghost" data-m="1">›</button></div>' +
       '<div class="stats"><div class="stat blue"><div class="l">Ücretli gün</div><div class="v">' + round2(r.paidDays) + '</div><div class="l">+' + round2(r.otHours) + ' saat mesai</div></div>' +

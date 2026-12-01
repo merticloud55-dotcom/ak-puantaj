@@ -38,6 +38,7 @@ Aynı uygulama tarayıcıda da çalışır ve aynı Firebase verisini kullanır,
 - **Hava durumu (v2.2):** şantiye konumuna göre 5 günlük ve saatlik tahmin; beton dökümü ve kalıp işi için don, yağmur, sıcak ve rüzgâr uyarısı (Uygun / Dikkat / Riskli). Veri: Open-Meteo.
 - **Görünüm (v2.4):** "Gece Şantiye" koyu tema, turuncu vurgu, Manrope yazı tipi, çizgi simgeli alt menü. Android'de yazdırma açık renkle yapılır.
 - **PDF (v2.3):** iPhone ve tarayıcıda hakediş ve maliyet raporu gerçek PDF dosyası olarak oluşturulur (jsPDF, Work Sans yazı tipi); Paylaş ile WhatsApp'a gönderilir ya da Dosyalar'a kaydedilir.
+- **Hakediş ve ödeme (v2.5):** personel sınıfları (Usta, Kalfa, Yardımcı, Çırak, Düz işçi…). Raporlar sınıfa göre gruplanır; her kişinin yevmiyesi, günü ve tutarı ayrı görünür. Her satırda **Ödendi / Kısmen / Ödenmedi** durumu ve **Öde** düğmesi vardır ("✓ Ödendi"ye basınca geri alınabilir), "Hepsini öde" ile toplu ödeme yapılır, Tümü/Ödenmedi/Ödendi süzgeci vardır. Şantiye maliyet raporu her şantiyenin altında kimin kaç gün, hangi yevmiyeyle çalıştığını gösterir. Personel detayından tek kişilik hakediş pusulası PDF'i alınır.
 - **Hesaplar (v2.2):** kalıp m² ve işçilik (m² ya da metre/kırık ölçü fiyatı, arkalı önlü), beton m³ (fire ve mikser sayısı), gönye/köşegen kontrolü
 - Önceki çevrimdışı sürümün verileri, yönetici ilk girişte buluta aktarılabilir.
 
