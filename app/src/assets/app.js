@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.5.3';
+  var VERSION = '2.5.4';
   var DEFAULT_SETTINGS = { currency: '₺', hours: 8, otMult: 1.5, monthDiv: 30, paidWeekendDaily: false };
   var ROLE_LABEL = { admin: 'Yönetici', chief: 'Şantiye şefi', worker: 'Çalışan', pending: 'Onay bekliyor' };
   var FB = window.FB;
@@ -2207,6 +2207,21 @@
     });
     return d0;
   }
+
+  // ---------- Otomatik güncelleme (web): yeni sürüm yayınlandıysa sayfayı yeni adresle yeniden yükle ----------
+  function checkUpdate() {
+    if (window.AndroidApp || !window.fetch || location.protocol === 'file:') return;
+    fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j || !j.v || j.v === VERSION) return;
+      var a = document.activeElement;
+      if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return; // yazarken bozma
+      if (sessionStorage.getItem('akp_upd') === j.v) return; // döngüye girmesin
+      sessionStorage.setItem('akp_upd', j.v);
+      location.replace(location.pathname + '?v=' + encodeURIComponent(j.v));
+    }).catch(function () {});
+  }
+  checkUpdate();
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) checkUpdate(); });
 
   // ---------- Boot ----------
   $('#backBtn').onclick = function () { window.appBack(); };

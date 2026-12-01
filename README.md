@@ -55,6 +55,7 @@ Aynı uygulama tarayıcıda da çalışır ve aynı Firebase verisini kullanır,
 - `test/e2e.js` uçtan uca testtir: 3 kullanıcı ile kayıt, onay, puantaj ve 40 güvenlik/işlev kontrolü yapar. Çalıştırmak için `cd firebase && npx firebase emulators:exec --project demo-akp "node ../test/e2e.js"`.
 - `app/src/java/.../MainActivity.java` içinde Android WebView kabuğu: dosya kaydetme/açma, PDF yazdırma, paylaşma, arama
 - `build.sh` Gradle olmadan APK derler
+- Web sürümü açılışta `version.json` dosyasına bakar; `app.js` içindeki `VERSION` ondan farklıysa sayfayı kendisi yeniler. Yeni sürümde ikisini (ve `index.html` içindeki `?v=` değerlerini) birlikte artırın.
 
 ## Derleme
 ```bash
