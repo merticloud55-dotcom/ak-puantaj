@@ -323,3 +323,5 @@ table.rep tfoot td { border-top-color: var(--muted); }
   .top-btn { display: none; }
   .grp-h .bold { color: #0f172a; }
 }
+.site-line { color: #C9B27A; margin-top: 2px; line-height: 1.35; }
+@media print { .site-line { color: #475569; } }
