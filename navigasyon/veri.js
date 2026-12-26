@@ -14,7 +14,8 @@ async function al(url, opt, ms) {
 }
 async function overpass(q) {
   let hata;
-  for (const u of OVERPASS) try {
+  for (const u of [...OVERPASS, null, ...OVERPASS]) try {
+    if (!u) { await new Promise(r => setTimeout(r, 5000)); continue; } // sunucular meşgulse bir kez daha dene
     const j = await al(u, { method: 'POST', body: new URLSearchParams({ data: q }) }, 30000);
     if (j.remark && /error|timed out/i.test(j.remark)) throw new Error(j.remark);
     return j;
@@ -36,6 +37,11 @@ async function ara(q, yakin, key) {
   } catch (e) { /* ücretsiz aramaya düş */ }
   const j = await al('https://photon.komoot.io/api/?limit=12&q=' + encodeURIComponent(q) + (yakin ? `&lat=${yakin[1].toFixed(3)}&lon=${yakin[0].toFixed(3)}&zoom=10` : '&lat=39&lon=35&zoom=5'), null, 8000);
   return j.features.map(photonYer);
+}
+// Asıl arama sunucusu cevap vermezse, kullanıcının isteğiyle tek seferlik arama
+async function yedekAra(q) {
+  const j = await al('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&accept-language=tr&countrycodes=tr&q=' + encodeURIComponent(q), null, 10000);
+  return j.map(y => { const p = y.display_name.split(', '); return { ad: y.name || p[0], alt: p.slice(1, 5).join(', '), lng: +y.lon, lat: +y.lat }; });
 }
 async function adres(lng, lat) {
   const j = await al(`https://photon.komoot.io/reverse?lon=${lng}&lat=${lat}`, null, 7000);
@@ -99,8 +105,14 @@ function kutuKareleri(b) { // [batı, güney, doğu, kuzey]
   for (let x = Math.floor(b[0] / KARE); x <= Math.floor(b[2] / KARE); x++) for (let y = Math.floor(b[1] / KARE); y <= Math.floor(b[3] / KARE); y++) out.push(x + '_' + y);
   return out;
 }
+// Yayınla birlikte gelen Türkiye listesi; bir aydan yeniyse Türkiye için ayrıca istek yapılmaz
+let hazir = null, hazirCizildi = false;
+const hazirYukle = al('radarlar.json').then(j => { if (Array.isArray(j.c)) hazir = j; }).catch(() => { });
+const hazirda = a => { if (!hazir || Date.now() - hazir.z > 30 * 864e5) return false; const [x, y] = a.split('_').map(Number); return x >= 51 && x < 90 && y >= 71 && y < 85; };
 async function radarIndir(adlar) {
-  const eksik = [...new Set(adlar)].filter(a => !(kareler[a] && Date.now() - kareler[a].z < HAFTA));
+  await hazirYukle;
+  const ilk = hazir && !hazirCizildi; hazirCizildi = true;
+  const eksik = [...new Set(adlar)].filter(a => !hazirda(a) && !(kareler[a] && Date.now() - kareler[a].z < HAFTA));
   const bekle = eksik.filter(a => suren.has(a)).map(a => suren.get(a)), yeni = eksik.filter(a => !suren.has(a));
   for (let i = 0; i < yeni.length; i += 12) {
     const dilim = yeni.slice(i, i + 12);
@@ -115,9 +127,9 @@ async function radarIndir(adlar) {
     dilim.forEach(a => suren.set(a, is)); bekle.push(is);
   }
   await Promise.all(bekle);
-  return eksik.length > 0;
+  return ilk || eksik.length > 0;
 }
-const radarlar = () => { const g = new Map(); for (const k in kareler) for (const c of kareler[k].c) g.set(c.id, c); return [...g.values()]; };
+const radarlar = () => { const g = new Map(hazir ? hazir.c.map(c => [c.id, c]) : []); for (const k in kareler) for (const c of kareler[k].c) g.set(c.id, c); return [...g.values()]; };
 const rotaRadarIndir = r => radarIndir(Geo.seyrelt(r.coords, 4000).map(kareAdi));
 
 /* Hız sınırları: yalnızca sürerken, çevredeki küçük kareler */
@@ -156,5 +168,5 @@ async function olaylar(b, key) {
 }
 const anahtarDene = key => al(`${TT}/search/2/search/Ankara.json?limit=1&key=${encodeURIComponent(key)}`);
 
-window.Veri = { ara, adres, KATEGORI, kategori, rota, radarIndir, radarlar, rotaRadarIndir, kutuKareleri, sinirIndir, sinir, trafikKaro, olaylar, anahtarDene };
+window.Veri = { ara, yedekAra, adres, KATEGORI, kategori, rota, radarIndir, radarlar, rotaRadarIndir, kutuKareleri, sinirIndir, sinir, trafikKaro, olaylar, anahtarDene };
 })();

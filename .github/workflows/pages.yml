@@ -32,6 +32,10 @@ jobs:
           cp -r yemek/. _site/yemek/
           mkdir -p _site/navigasyon
           cp -r navigasyon/. _site/navigasyon/
+      - name: Navigasyon için güncel radar listesini indir (olmazsa yayını durdurmaz)
+        continue-on-error: true
+        timeout-minutes: 6
+        run: node navigasyon/radar-indir.js _site/navigasyon/radarlar.json "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/navigasyon/radarlar.json"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

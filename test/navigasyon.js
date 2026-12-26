@@ -40,7 +40,7 @@ function hesap() {
 
 async function ortam(senaryo, ev) {
   const { chromium } = require('playwright'), TIP = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png' };
-  const srv = http.createServer((q, c) => { let f = decodeURIComponent(q.url.split('?')[0]); if (f === '/') f = '/index.html'; fs.readFile(path.join(KOK, f), (e, d) => { c.writeHead(e ? 404 : 200, { 'content-type': TIP[path.extname(f)] || 'text/plain' }); c.end(e ? '' : d); }); }).listen(0);
+  const srv = http.createServer((q, c) => { let f = decodeURIComponent(q.url.split('?')[0]); if (f === '/') f = '/index.html'; if (f === '/radarlar.json' && ev) { c.writeHead(200, { 'content-type': 'application/json' }); return c.end(JSON.stringify({ z: Date.now(), c: G.radarCevir(radarlar) })); } fs.readFile(path.join(KOK, f), (e, d) => { c.writeHead(e ? 404 : 200, { 'content-type': TIP[path.extname(f)] || 'text/plain' }); c.end(e ? '' : d); }); }).listen(0);
   await new Promise(r => srv.once('listening', r)); const url = 'http://localhost:' + srv.address().port + '/';
   const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   const cx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: 'tr-TR', timezoneId: 'Europe/Istanbul', permissions: ['geolocation'], geolocation: { longitude: A[0], latitude: A[1], accuracy: 8 } });
@@ -50,6 +50,8 @@ async function ortam(senaryo, ev) {
     const u = r.request().url(), g = decodeURIComponent((r.request().postData() || '').replace(/\+/g, ' ')); istek.push(u + ' ' + g);
     if (/openfreemap/.test(u)) { const f = yol.map((p, i) => i ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [yol[i - 1], p] } } : null).filter(Boolean); return r.fulfill(J({ version: 8, sources: { y: { type: 'geojson', data: { type: 'FeatureCollection', features: f } } }, layers: [{ id: 'z', type: 'background', paint: { 'background-color': /dark/.test(u) ? '#1b2420' : '#e6ebe4' } }, { id: 'y', type: 'line', source: 'y', paint: { 'line-color': '#fff', 'line-width': 20 } }] })); }
     if (/photon.*reverse/.test(u)) return r.fulfill(J({ features: [{ properties: { street: 'Test Sokak', housenumber: '5', city: 'İstanbul' }, geometry: { coordinates: HEDEF } }] }));
+    if (/bozuk/.test(u) && /photon/.test(u)) return r.abort();
+    if (/nominatim/.test(u)) return r.fulfill(J([{ name: 'Yedek Yer', display_name: 'Yedek Yer, Kadıköy, İstanbul', lat: '40.99', lon: '29.05' }]));
     if (/photon/.test(u)) return r.fulfill(J({ features: [{ properties: { name: 'Göztepe Parkı', district: 'Kadıköy', city: 'İstanbul' }, geometry: { coordinates: HEDEF } }, { properties: { name: kotu, city: kotu }, geometry: { coordinates: HEDEF } }] }));
     if (/project-osrm/.test(u)) return r.fulfill(J(osrm));
     if (/calculateRoute/.test(u)) return r.fulfill(J(tomtom()));
@@ -59,7 +61,7 @@ async function ortam(senaryo, ev) {
     if (/tile\/flow/.test(u)) return r.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') });
     return r.abort();
   });
-  const p = await cx.newPage(); p.setDefaultTimeout(8000); const js = []; p.on('pageerror', e => js.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|status of 403/.test(m.text())) js.push(m.text()); });
+  const p = await cx.newPage(); p.setDefaultTimeout(8000); const js = []; p.on('pageerror', e => js.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|status of 40[34]/.test(m.text())) js.push(m.text()); });
   if (ev) await p.addInitScript(y => { if (!localStorage['aknav.yerler']) localStorage['aknav.yerler'] = JSON.stringify({ ev: y, is: null, fav: [] }); }, { ad: 'Göztepe Parkı', alt: 'Kadıköy', lng: HEDEF[0], lat: HEDEF[1] });
   await p.addInitScript(() => { window.__simMs = 70; window.__soz = []; const s = SpeechSynthesis.prototype.speak; SpeechSynthesis.prototype.speak = function (u) { window.__soz.push(u.text); }; });
   const cek = async ad => { if (RESIM) await p.screenshot({ path: path.join(RESIM, ad + '.png') }); };
@@ -74,7 +76,8 @@ async function ekranlar({ p, istek, cek, metin }) {
   await p.tap('#ayarAc'); await p.selectOption('#a-tema', 'acik'); await p.tap('[data-e=tamKapat]'); await p.waitForTimeout(900);
   ok(istek.some(x => /speed_camera/.test(x)), 'görünen alanın radarları istendi');
   await cek('gez');
-  await p.tap('#araAc'); await p.fill('#q', 'göztepe'); await p.waitForSelector('text=Göztepe Parkı'); await cek('ara');
+  await p.tap('#araAc'); await p.fill('#q', 'bozuk sunucu'); await p.tap('[data-e=yedekAra]'); await p.waitForSelector('text=Yedek Yer'); ok(true, 'arama sunucusu düşünce yedek arama');
+  await p.fill('#q', 'göztepe'); await p.waitForSelector('text=Göztepe Parkı'); await cek('ara');
   ok(!(await p.evaluate(() => window.__xss)), 'dışarıdan gelen metin HTML olarak çalışmıyor');
   await p.fill('#q', '40.9900, 29.0500'); await p.waitForSelector('text=Koordinat'); await p.fill('#q', 'göztepe'); await p.tap('text=Göztepe Parkı');
   await p.waitForTimeout(500); await cek('yer');
@@ -96,6 +99,7 @@ async function ekranlar({ p, istek, cek, metin }) {
   await p.tap('[data-e=gez]');
 }
 async function surus({ p, istek, cek, metin }) {
+  ok(!istek.some(x => /speed_camera/.test(x)), 'yayınla gelen liste varken radar sunucusuna gidilmiyor');
   console.log('Trafik anahtarı');
   await p.tap('#trafikDg'); await cek('trafik-anahtar'); await p.fill('#anahtar', 'YANLIS'); await p.tap('[data-e=anahtar]'); await p.waitForSelector('text=kabul etmedi'); ok(true, 'yanlış anahtar reddediliyor');
   await p.fill('#anahtar', 'DOGRU'); await p.tap('[data-e=anahtar]'); await p.waitForSelector('text=Canlı trafik açıldı'); await p.waitForTimeout(800);

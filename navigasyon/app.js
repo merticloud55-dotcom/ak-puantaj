@@ -113,14 +113,25 @@ async function stilYukle() {
     const t = l.layout && l.layout['text-field'];
     if (t && /name/.test(JSON.stringify(t)) && !/"ref"/.test(JSON.stringify(t))) l.layout['text-field'] = ['coalesce', ['get', 'name:tr'], ['get', 'name']];
   }
+  if (ad === 'dark' && stil !== YEDEK) koyuRenk(stil);
   stilHazir = false; map.setStyle(stil, { diff: false });
+}
+// Hazır koyu stil araçta okunmayacak kadar karanlık; yolları ve yazıları belirginleştir
+function koyuRenk(stil) {
+  const R = [[/^background/, '#17201d'], [/^water$|^waterway/, '#12303f'], [/wood|park/, '#1b2e23'], [/residential|glacier|ice/, '#1a2421'], [/^building/, '#232e2a'], [/pier/, '#17201d'], [/casing/, '#141b18'],
+    [/^highway_motorway/, '#75694a'], [/^highway_major/, '#4a5a53'], [/^highway_minor|^aeroway/, '#33413b'], [/^highway_path/, '#28332f'], [/^railway/, '#2b3733'], [/^boundary/, '#4d5c55']];
+  for (const l of stil.layers) {
+    const p = l.paint = l.paint || {};
+    if (l.type === 'symbol') { if (l.layout && l.layout['text-field']) Object.assign(p, { 'text-color': /^place/.test(l.id) ? '#d3ddd8' : l.id === 'water_name' ? '#7fa9bf' : '#a9bab2', 'text-halo-color': '#17201d', 'text-halo-width': 1.4 }); continue; }
+    const e = R.find(x => x[0].test(l.id)); if (e) { p[l.type + '-color'] = e[1]; if (l.type === 'fill') delete p['fill-outline-color']; }
+  }
 }
 function temaUygula() {
   const k = temaHesapla(); document.documentElement.dataset.tema = k ? 'koyu' : 'acik';
   if (k !== koyu || !map.style) { koyu = k; stilYukle(); }
 }
 function katmanlar() {
-  const L = map.getStyle().layers, ustu = (L.find(l => l.type === 'symbol') || {}).id;
+  const L = map.getStyle().layers, son = L.reduce((n, l, i) => l.type === 'symbol' ? n : i, -1), ustu = (L.slice(son + 1).find(l => l.type === 'symbol') || {}).id; // yolların üstü, yazıların altı
   const src = (id, d) => map.addSource(id, { type: 'geojson', data: d || FC([]) });
   if (ayar.key) {
     map.addSource('trafik', { type: 'raster', tiles: [V.trafikKaro(ayar.key, koyu)], tileSize: 512, minzoom: 5, maxzoom: 20, attribution: '© TomTom' });
@@ -346,7 +357,7 @@ function aramaAc(atama) {
     z = setTimeout(async () => {
       const c = map.getCenter();
       try { const r = await V.ara(s, S.konum ? S.konum.p : map.getZoom() > 8 ? [c.lng, c.lat] : null, ayar.key); if (n === no && $('sn')) $('sn').innerHTML = r.length ? listeHtml(r) : `<p class="mut">“${h(s)}” için sonuç yok. İlçe ya da il ekleyip dene.</p>`; }
-      catch (e) { if (n === no && $('sn')) $('sn').innerHTML = '<p class="mut">Arama yapılamadı. İnternet bağlantını kontrol edip tekrar yaz.</p>'; }
+      catch (e) { if (n === no && $('sn')) $('sn').innerHTML = '<p class="mut">Arama sunucusu cevap vermedi.</p><button class="dg" data-e="yedekAra">Diğer sunucuda ara</button>'; }
     }, 320);
   });
   q.addEventListener('keydown', e => { if (e.key === 'Enter') { q.blur(); } });
@@ -636,6 +647,11 @@ const EYLEM = {
     gecmis = [y, ...gecmis.filter(g => !ayni(g, y))].slice(0, 20); yaz('gecmis', gecmis); yerSec(y);
   },
   rotaSec: v => rotaSec(+v), tercih: v => { ayar[v] = !ayar[v]; ayarYaz(); rotaIste(); },
+  yedekAra: async () => {
+    const s = $('q').value.trim(); $('sn').innerHTML = '<div class="yk"></div>';
+    let ic; try { const r = await V.yedekAra(s); ic = r.length ? listeHtml(r) : `<p class="mut">“${h(s)}” için sonuç yok. İlçe ya da il ekleyip dene.</p>`; } catch (e) { ic = '<p class="mut">Arama yapılamadı. İnternet bağlantını kontrol et ya da yeri haritada uzun basarak seç.</p>'; }
+    if ($('sn')) $('sn').innerHTML = ic;
+  },
   oneriAl: () => { yeniRota(S.oneri.r); S.oneri = null; navKonum(S.konum); }, oneriYok: () => { S.oneri = null; if (S.konum) navKonum(S.konum); },
   kaydet: kaydetSor, kaydetTur: v => { const y = S.yer; if (v === 'fav') { const i = yerler.fav.findIndex(f => ayni(f, y)); if (i >= 0) yerler.fav.splice(i, 1); else yerler.fav.push({ ...y }); } else yerler[v] = { ...y }; yaz('yerler', yerler); ortuKapat(); bildir('Kaydedildi.'); if (S.mod === 'yer' && $('panel').querySelector('[data-e=yolTarifi]')) yerKart(); },
   paylas: async () => { const y = S.yer, url = location.origin + location.pathname + '?hedef=' + y.lat.toFixed(6) + ',' + y.lng.toFixed(6) + '&ad=' + encodeURIComponent(y.ad || ''); try { if (navigator.share) await navigator.share({ title: y.ad, url }); else { await navigator.clipboard.writeText(url); bildir('Bağlantı kopyalandı.'); } } catch (e) { if (e.name !== 'AbortError') bildir('Paylaşılamadı.'); } },
