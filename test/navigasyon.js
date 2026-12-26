@@ -18,6 +18,16 @@ const tomtom = () => ({ routes: [{ summary: { lengthInMeters: 4700, travelTimeIn
   sections: [{ sectionType: 'TRAFFIC', startPointIndex: 10, endPointIndex: 20, magnitudeOfDelay: 3, simpleCategory: 'JAM', delayInSeconds: 400 }, { sectionType: 'SPEED_LIMIT', startPointIndex: 0, endPointIndex: 30, maxSpeedLimitInKmh: 50 }, { sectionType: 'TOLL_ROAD', startPointIndex: 60, endPointIndex: 70 }],
   guidance: { instructions: [{ routeOffsetInMeters: 0, travelTimeInSeconds: 0, maneuver: 'DEPART' }, { routeOffsetInMeters: 1500, travelTimeInSeconds: 500, maneuver: 'TURN_LEFT', street: 'Söğütlü Çeşme Caddesi' }, { routeOffsetInMeters: 2700, travelTimeInSeconds: 650, maneuver: 'ROUNDABOUT_CROSS', roundaboutExitNumber: 2 }, { routeOffsetInMeters: 4700, travelTimeInSeconds: 900, maneuver: 'ARRIVE' }] } }] });
 
+// Küçük vektör karo (MVT) yazıcı: trafik çizgilerini TomTom biçiminde üretir
+function karo(z, x, y, cizgiler) {
+  const v = n => { const o = []; n = Math.floor(n); while (n > 127) { o.push(n % 128 + 128); n = Math.floor(n / 128); } o.push(n); return Buffer.from(o); };
+  const b = (no, d) => Buffer.concat([v(no * 8 + 2), v(d.length), d]), u = (no, n) => Buffer.concat([v(no * 8), v(n)]), zz = n => n < 0 ? -n * 2 - 1 : n * 2, dz = a => Buffer.concat(a.map(v));
+  const px = p => { const N = 2 ** z, f = p[1] * Math.PI / 180; return [Math.round(((p[0] + 180) / 360 * N - x) * 4096), Math.round(((1 - Math.asinh(Math.tan(f)) / Math.PI) / 2 * N - y) * 4096)]; };
+  const deger = [], ozellik = cizgiler.map(c => { const g = c.c.map(px), k = [9, zz(g[0][0]), zz(g[0][1]), (g.length - 1) * 8 + 2]; for (let i = 1; i < g.length; i++) k.push(zz(g[i][0] - g[i - 1][0]), zz(g[i][1] - g[i - 1][1]));
+    const d = Buffer.alloc(9); d[0] = 25; d.writeDoubleLE(c.v, 1); deger.push(d); const t = [0, deger.length - 1]; if (c.kapali) { deger.push(u(7, 1)); t.push(1, deger.length - 1); } return b(2, Buffer.concat([b(2, dz(t)), u(3, 2), b(4, dz(k))])); });
+  return b(3, Buffer.concat([u(15, 2), b(1, Buffer.from('Traffic flow')), ...ozellik, b(3, Buffer.from('traffic_level')), b(3, Buffer.from('road_closure')), ...deger.map(d => b(4, d)), u(5, 4096)]));
+}
+module.exports = { karo };
 function hesap() {
   console.log('Hesaplar');
   const [r] = G.osrmCevir(JSON.parse(JSON.stringify(osrm))), c = G.radarCevir(radarlar), rr = G.rotadakiRadarlar(r, c);
@@ -38,6 +48,7 @@ function hesap() {
   ok(!G.rotadakiRadarlar(G.hazirla({ coords: r.coords.slice().reverse() }), k).length, 'ters yönde koridor sayılmaz');
 }
 
+const RED = { pbf: false };
 async function ortam(senaryo, ev) {
   const { chromium } = require('playwright'), TIP = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png' };
   const srv = http.createServer((q, c) => { let f = decodeURIComponent(q.url.split('?')[0]); if (f === '/') f = '/index.html'; if (f === '/radarlar.json' && ev) { c.writeHead(200, { 'content-type': 'application/json' }); return c.end(JSON.stringify({ z: Date.now(), c: G.radarCevir(radarlar) })); } fs.readFile(path.join(KOK, f), (e, d) => { c.writeHead(e ? 404 : 200, { 'content-type': TIP[path.extname(f)] || 'text/plain' }); c.end(e ? '' : d); }); }).listen(0);
@@ -58,10 +69,12 @@ async function ortam(senaryo, ev) {
     if (/incidentDetails/.test(u)) return r.fulfill(J({ incidents: [] }));
     if (/api.tomtom.com\/search/.test(u)) return /YANLIS/.test(u) ? r.fulfill({ status: 403, headers: { 'access-control-allow-origin': '*' }, body: '{}' }) : r.fulfill(J({ results: [] }));
     if (/overpass/.test(u)) return r.fulfill(J(/speed_camera/.test(g) ? radarlar : /"maxspeed"/.test(g) ? { elements: [{ tags: { highway: 'primary', maxspeed: '50' }, geometry: yol.map(p => ({ lon: p[0], lat: p[1] })) }] } : /fuel/.test(g) ? { elements: [{ type: 'node', id: 4, lon: yol[60][0], lat: yol[60][1], tags: { amenity: 'fuel', name: 'Örnek Petrol' } }] } : { elements: [] }));
+    const kr = /flow\/relative\/(\d+)\/(\d+)\/(\d+)\.pbf/.exec(u);
+    if (kr) return RED.pbf ? r.fulfill({ status: 403, headers: { 'access-control-allow-origin': '*' }, body: '' }) : r.fulfill({ status: 200, contentType: 'application/x-protobuf', headers: { 'access-control-allow-origin': '*' }, body: karo(+kr[1], +kr[2], +kr[3], [{ c: yol.slice(0, 31), v: 1 }, { c: yol.slice(30, 55), v: 0.5 }, { c: yol.slice(54, 75), v: 0.2 }, { c: yol.slice(74), v: 0, kapali: true }]) });
     if (/tile\/flow/.test(u)) return r.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') });
     return r.abort();
   });
-  const p = await cx.newPage(); p.setDefaultTimeout(8000); const js = []; p.on('pageerror', e => js.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|status of 40[34]/.test(m.text())) js.push(m.text()); });
+  const p = await cx.newPage(); p.setDefaultTimeout(8000); const js = []; p.on('pageerror', e => js.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|status of 40[34]|AJAXError: +\(?403/.test(m.text())) js.push(m.text()); });
   if (ev) await p.addInitScript(y => { if (!localStorage['aknav.yerler']) localStorage['aknav.yerler'] = JSON.stringify({ ev: y, is: null, fav: [] }); }, { ad: 'Göztepe Parkı', alt: 'Kadıköy', lng: HEDEF[0], lat: HEDEF[1] });
   await p.addInitScript(() => { window.__simMs = 70; window.__soz = []; const s = SpeechSynthesis.prototype.speak; SpeechSynthesis.prototype.speak = function (u) { window.__soz.push(u.text); }; });
   const cek = async ad => { if (RESIM) await p.screenshot({ path: path.join(RESIM, ad + '.png') }); };
@@ -103,7 +116,9 @@ async function surus({ p, istek, cek, metin }) {
   console.log('Trafik anahtarı');
   await p.tap('#trafikDg'); await cek('trafik-anahtar'); await p.fill('#anahtar', 'YANLIS'); await p.tap('[data-e=anahtar]'); await p.waitForSelector('text=kabul etmedi'); ok(true, 'yanlış anahtar reddediliyor');
   await p.fill('#anahtar', 'DOGRU'); await p.tap('[data-e=anahtar]'); await p.waitForSelector('text=Canlı trafik açıldı'); await p.waitForTimeout(800);
-  ok(istek.some(x => /traffic\/map\/4\/tile\/flow/.test(x)), 'trafik katmanı istendi');
+  const renk = () => p.evaluate(() => { const m = window.__nav.map(); return m.queryRenderedFeatures(undefined, { layers: ['trafik', 'trafik-kapali'].filter(l => m.getLayer(l)) }).map(f => f.properties.traffic_level); });
+  await p.waitForFunction(() => window.__nav.map().isStyleLoaded()); ok((await renk()).includes(1), 'trafik çizgileri haritada'); await cek('trafik');
+  ok(!istek.some(x => /tile\/flow/.test(x) && /thickness/.test(x)), 'geçersiz trafik ayarı gönderilmiyor');
   await p.tap('#cipler [data-v=ev]'); await p.waitForSelector('text=7 dk trafik'); await p.waitForTimeout(1000); await cek('rota-trafik'); ok(/ücretli yol var/.test(await metin('#panel')), 'trafik gecikmesi ve ücretli yol');
 
   console.log('Gerçek sürüş');
@@ -127,6 +142,9 @@ async function surus({ p, istek, cek, metin }) {
   await p.tap('#ayarAc'); await p.selectOption('#a-tema', 'koyu'); await cek('ayarlar'); await p.tap('[data-e=tamKapat]'); await p.tap('#cipler [data-v=ev]'); await p.waitForSelector('.sec'); await p.waitForTimeout(1200); await cek('koyu');
   await p.tap('[data-e=izle]'); await p.waitForTimeout(2500); await cek('koyu-nav');
   await p.setViewportSize({ width: 844, height: 390 }); await p.waitForTimeout(700); await cek('yatay');
+  RED.pbf = true; await p.evaluate(() => { const a = JSON.parse(localStorage['aknav.ayar']); a.trafik = true; localStorage['aknav.ayar'] = JSON.stringify(a); }); await p.reload(); await p.waitForTimeout(3000);
+  ok(istek.some(x => /flow\/relative0-dark\/.*\.png/.test(x)), 'çizgi karolar reddedilirse resim karolara geçiyor');
 }
-hesap();
+if (require.main === module) { hesap();
 Promise.all([ortam(ekranlar), ortam(surus, true)]).catch(e => { console.error(e); hata++; }).finally(() => { console.log(hata ? hata + ' HATA' : 'Hepsi geçti'); process.exit(hata ? 1 : 0); });
+}

@@ -21,6 +21,9 @@ function mod(m) { S.mod = m; document.body.dataset.mod = m; }
 function panel(html) { $('panel').innerHTML = html; $('panel').scrollTop = 0; olc(); }
 function olc() { document.documentElement.style.setProperty('--panelH', $('panel').offsetHeight + 'px'); }
 new ResizeObserver(olc).observe($('panel'));
+// iPhone'da ana ekrandan açılınca sayfa ekrandan kısa kalabiliyor; o zaman alt güvenli boşluk ikinci kez eklenmesin
+function altBosluk() { const tam = navigator.standalone || matchMedia('(display-mode: standalone)').matches; document.documentElement.classList.toggle('kisa', !!tam && innerHeight > innerWidth && Math.max(screen.height, screen.width) - innerHeight > 20); }
+altBosluk(); addEventListener('resize', altBosluk);
 
 /* Ses: konuşma + uyarı sesi. iPhone ilk sesi yalnızca dokunuşla açtığı için sesAc() düğmelerden çağrılır. */
 let ac, trSes = null;
@@ -61,7 +64,7 @@ const SAAT = 36e5;
 const TUR = {
   radar: { ad: 'Hız radarı', sim: 'radar', oku: 'hız radarı' }, isik: { ad: 'Kırmızı ışık kamerası', sim: 'isik', oku: 'kırmızı ışık kamerası' }, ortalama: { ad: 'Ortalama hız koridoru', sim: 'ort', oku: 'ortalama hız koridoru başlıyor' },
   mobil: { ad: 'Mobil radar', sim: 'radar', oku: 'mobil radar bildirimi', omur: 4 * SAAT }, kaza: { ad: 'Kaza', sim: 'uyari', oku: 'kaza bildirimi', omur: 2 * SAAT },
-  calisma: { ad: 'Yol çalışması', sim: 'uyari', oku: 'yol çalışması', omur: 14 * 24 * SAAT }, tehlike: { ad: 'Yolda tehlike', sim: 'uyari', oku: 'yolda tehlike', omur: 6 * SAAT }
+  calisma: { ad: 'Yol çalışması', sim: 'uyari', oku: 'yol çalışması', omur: 14 * 24 * SAAT }, kapali: { ad: 'Yol kapalı', sim: 'kapali', oku: 'yol kapalı' }, tehlike: { ad: 'Yolda tehlike', sim: 'uyari', oku: 'yolda tehlike', omur: 6 * SAAT }
 };
 const kameraMi = t => t === 'radar' || t === 'isik' || t === 'ortalama' || t === 'mobil';
 function tumRadarlar() {
@@ -73,11 +76,14 @@ function tumRadarlar() {
 function levhaCiz(t, v) {
   const c = document.createElement('canvas'); c.width = c.height = 92; const x = c.getContext('2d'); x.scale(2, 2); x.lineCap = x.lineJoin = 'round';
   const sim = TUR[t].sim;
+  if (sim === 'kapali') { x.beginPath(); x.arc(23, 23, 19, 0, 7); x.fillStyle = '#fff'; x.fill(); x.beginPath(); x.arc(23, 23, 17, 0, 7); x.fillStyle = '#d0271d'; x.fill(); x.fillStyle = '#fff'; x.fillRect(12, 19.5, 22, 7); return c; }
   if (sim === 'uyari') {
     x.beginPath(); x.moveTo(23, 6); x.lineTo(42, 39); x.lineTo(4, 39); x.closePath(); x.lineWidth = 7; x.strokeStyle = '#d0271d'; x.stroke(); x.fillStyle = '#fff'; x.fill();
     x.strokeStyle = '#111'; x.fillStyle = '#111'; x.lineWidth = 3;
     if (t === 'kaza') { x.beginPath(); x.moveTo(17, 23); x.lineTo(29, 34); x.moveTo(29, 23); x.lineTo(17, 34); x.stroke(); }
-    else if (t === 'calisma') { x.beginPath(); x.moveTo(15, 34); x.lineTo(31, 34); x.moveTo(19, 33); x.lineTo(27, 21); x.stroke(); }
+    else if (t === 'calisma') { // kürekle çalışan işçi
+      x.lineWidth = 2.4; x.beginPath(); x.arc(22.5, 17.5, 2, 0, 7); x.fill(); x.beginPath(); x.moveTo(22, 21); x.lineTo(19.5, 28); x.lineTo(16, 35); x.moveTo(19.5, 28); x.lineTo(23.5, 35); x.moveTo(21.5, 23); x.lineTo(26, 27); x.stroke();
+      x.lineWidth = 1.6; x.beginPath(); x.moveTo(17, 24); x.lineTo(30, 33); x.stroke(); x.beginPath(); x.moveTo(27, 35.5); x.lineTo(31, 30.5); x.lineTo(35, 35.5); x.fill(); }
     else { x.beginPath(); x.moveTo(23, 19); x.lineTo(23, 27); x.moveTo(23, 33); x.lineTo(23, 33.1); x.stroke(); }
     return c;
   }
@@ -102,40 +108,85 @@ function temaHesapla() {
   const p = S.konum ? S.konum.p : [32.85, 39.93]; return !G.gunduzMu(Date.now(), p[0], p[1]);
 }
 async function stilYukle() {
-  const ad = koyu ? 'dark' : 'liberty';
+  const k = koyu;
   let stil;
   try {
     const c = new AbortController(); setTimeout(() => c.abort(), 9000);
-    const r = await fetch('https://tiles.openfreemap.org/styles/' + ad, { signal: c.signal }); if (!r.ok) throw 0; stil = await r.json();
+    const r = await fetch('https://tiles.openfreemap.org/styles/liberty', { signal: c.signal }); if (!r.ok) throw 0; stil = await r.json();
   } catch (e) { stil = YEDEK; }
-  if (ad !== (koyu ? 'dark' : 'liberty')) return; // bu arada tema değişti
+  if (k !== koyu) return; // bu arada tema değişti
   if (stil !== YEDEK) for (const l of stil.layers) { // yer adlarını Türkçe göster
     const t = l.layout && l.layout['text-field'];
     if (t && /name/.test(JSON.stringify(t)) && !/"ref"/.test(JSON.stringify(t))) l.layout['text-field'] = ['coalesce', ['get', 'name:tr'], ['get', 'name']];
   }
-  if (ad === 'dark' && stil !== YEDEK) koyuRenk(stil);
+  if (stil !== YEDEK) haritaBoya(stil, k ? PALET.koyu : PALET.acik, k);
   stilHazir = false; map.setStyle(stil, { diff: false });
 }
-// Hazır koyu stil araçta okunmayacak kadar karanlık; yolları ve yazıları belirginleştir
-function koyuRenk(stil) {
-  const R = [[/^background/, '#17201d'], [/^water$|^waterway/, '#12303f'], [/wood|park/, '#1b2e23'], [/residential|glacier|ice/, '#1a2421'], [/^building/, '#232e2a'], [/pier/, '#17201d'], [/casing/, '#141b18'],
-    [/^highway_motorway/, '#75694a'], [/^highway_major/, '#4a5a53'], [/^highway_minor|^aeroway/, '#33413b'], [/^highway_path/, '#28332f'], [/^railway/, '#2b3733'], [/^boundary/, '#4d5c55']];
+/* Harita görünümü: yollar bilerek renksiz tutulur ki trafik renkleri ve rota öne çıksın */
+const PALET = {
+  acik: { zemin: '#f2f4f3', mahalle: '#e9edeb', yesil: '#cfe6cf', okul: '#ebe9df', saglik: '#f6e3e3', su: '#a5d0e8', bina: '#dde1e0', yol: ['#ffffff', '#ffffff', '#ffffff', '#a9bccd'], kenar: ['#d5dbd9', '#c3cbc9', '#aebabd', '#7f97ab'], ray: '#c3c9c8', sinir: '#9aa7a5',
+    yazi: '#1f2b2a', yolYazi: '#4a5856', suYazi: '#33718f', hale: '#ffffff' },
+  koyu: { zemin: '#1c2529', mahalle: '#202b2f', yesil: '#1d3530', okul: '#252f31', saglik: '#312b31', su: '#0e3048', bina: '#2b373c', yol: ['#3b484e', '#4b5a61', '#5d6e76', '#5c7f9d'], kenar: ['#182023', '#151d20', '#12191c', '#101c26'], ray: '#39464b', sinir: '#5f7178',
+    yazi: '#f0f5f5', yolYazi: '#b7c6ca', suYazi: '#7fb4d1', hale: '#161e21' }
+};
+function haritaBoya(stil, P, koyuMu) {
+  const sinif = id => /motorway/.test(id) ? 3 : /trunk|primary/.test(id) ? 2 : /secondary|tertiary|_link/.test(id) ? 1 : 0;
   for (const l of stil.layers) {
-    const p = l.paint = l.paint || {};
-    if (l.type === 'symbol') { if (l.layout && l.layout['text-field']) Object.assign(p, { 'text-color': /^place/.test(l.id) ? '#d3ddd8' : l.id === 'water_name' ? '#7fa9bf' : '#a9bab2', 'text-halo-color': '#17201d', 'text-halo-width': 1.4 }); continue; }
-    const e = R.find(x => x[0].test(l.id)); if (e) { p[l.type + '-color'] = e[1]; if (l.type === 'fill') delete p['fill-outline-color']; }
+    const p = l.paint = l.paint || {}, y = l.layout = l.layout || {}, id = l.id; let c = null;
+    if (l.type === 'raster' || p['fill-pattern']) { y.visibility = 'none'; continue; }
+    if (l.type === 'background') c = P.zemin;
+    else if (l.type === 'symbol') {
+      if (/arrow/.test(id)) { p['icon-opacity'] = 0.45; continue; }
+      if (/shield/.test(id)) continue; // yol numarası levhaları kendi renginde kalsın
+      if (/^poi/.test(id)) p['icon-opacity'] = koyuMu ? 0.8 : 0.9;
+      Object.assign(p, { 'text-color': /^water/.test(id) ? P.suYazi : /^(highway|poi)/.test(id) ? P.yolYazi : P.yazi, 'text-halo-color': P.hale, 'text-halo-width': 1.5, 'text-halo-blur': 0.3 });
+      continue;
+    }
+    else if (/^building/.test(id)) { c = P.bina; if (l.type === 'fill-extrusion') p['fill-extrusion-opacity'] = koyuMu ? 0.75 : 0.65; else delete p['fill-outline-color']; }
+    else if (/^water/.test(id)) c = P.su;
+    else if (/residential/.test(id)) c = P.mahalle;
+    else if (/park|wood|grass|pitch|track$|cemetery/.test(id) && !/service/.test(id)) c = P.yesil;
+    else if (/school/.test(id)) c = P.okul; else if (/hospital/.test(id)) c = P.saglik;
+    else if (/^aeroway|sand|ice/.test(id)) c = P.mahalle;
+    else if (/rail/.test(id)) c = P.ray;
+    else if (/^boundary/.test(id)) c = P.sinir;
+    else if (/^(road|bridge|tunnel)_/.test(id)) { c = (/casing/.test(id) ? P.kenar : P.yol)[sinif(id)]; if (/path/.test(id) && !/casing/.test(id)) p['line-opacity'] = 0.5; }
+    if (c) p[l.type + '-color'] = c;
   }
 }
 function temaUygula() {
   const k = temaHesapla(); document.documentElement.dataset.tema = k ? 'koyu' : 'acik';
   if (k !== koyu || !map.style) { koyu = k; stilYukle(); }
 }
+const TR_KATMAN = ['trafik', 'trafik-kenar', 'trafik-kapali'];
+let trafikResme = false, trafikHata = 0;
+function trafikEkle(ustu) {
+  const gor = { visibility: ayar.trafik ? 'visible' : 'none' };
+  if (trafikResme) {
+    map.addSource('trafik', { type: 'raster', tiles: [V.trafikResim(ayar.key, koyu)], tileSize: 512, minzoom: 6, maxzoom: 18, attribution: '© TomTom' });
+    map.addLayer({ id: 'trafik', type: 'raster', source: 'trafik', layout: gor }, ustu); return;
+  }
+  map.addSource('trafik', { type: 'vector', tiles: [V.trafikCizgi(ayar.key)], minzoom: 6, maxzoom: 15, attribution: '© TomTom' });
+  const kapali = ['any', ['==', ['get', 'road_closure'], true], ['==', ['get', 'road_closure'], 'true']], sv = ['to-number', ['get', 'traffic_level'], 1];
+  const y = { 'line-cap': 'round', 'line-join': 'round', ...gor }, gen = (a, b, c) => ['interpolate', ['exponential', 1.4], ['zoom'], 7, a, 13, b, 18, c];
+  // Tek çizgili yolda iki yön üst üste binmesin diye her yön kendi sağına kaydırılır
+  const kay = ['interpolate', ['exponential', 1.4], ['zoom'], 11, 0, 13, 1.6, 18, 7], o = { source: 'trafik', 'source-layer': 'Traffic flow', type: 'line' };
+  map.addLayer({ ...o, id: 'trafik-kenar', filter: ['!', kapali], layout: y, paint: { 'line-color': koyu ? '#10181b' : '#ffffff', 'line-width': gen(1.8, 4.6, 12), 'line-offset': kay, 'line-opacity': 0.8 } }, ustu);
+  map.addLayer({ ...o, id: 'trafik', filter: ['!', kapali], layout: { ...y, 'line-sort-key': ['-', 1, sv] }, paint: { 'line-color': ['step', sv, '#8f1210', 0.15, '#e0362c', 0.35, '#f5a623', 0.75, koyu ? '#2fb566' : '#27a657'], 'line-width': gen(1.2, 3, 8), 'line-offset': kay } }, ustu);
+  map.addLayer({ ...o, id: 'trafik-kapali', filter: kapali, minzoom: 11, layout: { ...y, 'line-cap': 'butt' }, paint: { 'line-color': '#8f1210', 'line-width': gen(1.2, 3, 7), 'line-dasharray': [1.5, 1] } }, ustu);
+}
+// Trafik karosu reddedilirse önce diğer biçim denenir, o da olmazsa kullanıcıya neden söylenir
+function trafikHatasi(e) {
+  if (e.sourceId !== 'trafik' || !stilHazir) return;
+  const k = e.error && e.error.status; if (!k || k === 404) return;
+  if (!trafikResme && k !== 429 && k !== 401) { trafikResme = true; stilYukle(); return; }
+  if (Date.now() - trafikHata > 12e4) { trafikHata = Date.now(); bildir(k === 429 ? 'Günlük trafik kotası doldu, renkler yarın geri gelir.' : 'Trafik renkleri alınamadı (TomTom kodu ' + k + ').', 7000); }
+}
 function katmanlar() {
   const L = map.getStyle().layers, son = L.reduce((n, l, i) => l.type === 'symbol' ? n : i, -1), ustu = (L.slice(son + 1).find(l => l.type === 'symbol') || {}).id; // yolların üstü, yazıların altı
   const src = (id, d) => map.addSource(id, { type: 'geojson', data: d || FC([]) });
   if (ayar.key) {
-    map.addSource('trafik', { type: 'raster', tiles: [V.trafikKaro(ayar.key, koyu)], tileSize: 512, minzoom: 5, maxzoom: 20, attribution: '© TomTom' });
-    map.addLayer({ id: 'trafik', type: 'raster', source: 'trafik', layout: { visibility: ayar.trafik ? 'visible' : 'none' }, paint: { 'raster-opacity': 0.85 } }, ustu);
+    trafikEkle(ustu);
   }
   src('rota'); src('gecilen'); src('sikisik'); src('radar'); src('olay'); src('koridor');
   const yuv = { 'line-cap': 'round', 'line-join': 'round' }, gen = (a, b) => ['interpolate', ['linear'], ['zoom'], 8, a, 17, b];
@@ -145,7 +196,7 @@ function katmanlar() {
   map.addLayer({ id: 'sikisik', type: 'line', source: 'sikisik', layout: yuv, paint: { 'line-color': ['match', ['get', 'sev'], 1, '#f0a51b', 2, '#ef6c1a', '#d93025'], 'line-width': gen(4, 13) } }, ustu);
   map.addLayer({ id: 'gecilen', type: 'line', source: 'gecilen', layout: yuv, paint: { 'line-color': koyu ? '#51655c' : '#a9b8b0', 'line-width': gen(4, 13) } }, ustu);
   map.addLayer({ id: 'koridor', type: 'line', source: 'koridor', layout: yuv, paint: { 'line-color': '#d0271d', 'line-width': 3, 'line-dasharray': [1, 2] } }, ustu);
-  map.addLayer({ id: 'olay-cizgi', type: 'line', source: 'olay', filter: ['==', ['geometry-type'], 'LineString'], layout: { ...yuv, visibility: ayar.trafik ? 'visible' : 'none' }, paint: { 'line-color': '#d93025', 'line-width': 5, 'line-opacity': 0.75 } }, ustu);
+  map.addLayer({ id: 'olay-cizgi', type: 'line', source: 'olay', filter: ['==', ['geometry-type'], 'LineString'], layout: { ...yuv, visibility: ayar.trafik ? 'visible' : 'none' }, paint: { 'line-color': ['match', ['get', 'tur'], 'kapali', '#c21f16', '#e8871e'], 'line-width': gen(2, 6), 'line-dasharray': [1.6, 1.1] } }, ustu);
   map.addLayer({ id: 'olay', type: 'symbol', source: 'olay', minzoom: 9, filter: ['==', ['geometry-type'], 'Point'], layout: { 'icon-image': ['get', 'im'], 'icon-size': 0.7, 'icon-padding': 0, visibility: ayar.trafik ? 'visible' : 'none' } });
   map.addLayer({ id: 'radar', type: 'symbol', source: 'radar', minzoom: 7, layout: { 'icon-image': ['get', 'im'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.42, 13, 0.7, 16, 0.95], 'icon-allow-overlap': ['step', ['zoom'], false, 13, true], 'icon-padding': 0, visibility: ayar.radar ? 'visible' : 'none' } });
   stilHazir = true; rotaCiz(); radarCiz(); olayCiz();
@@ -162,7 +213,7 @@ function haritaKur() {
     const m = /^lv-(\w+)-(\d*)$/.exec(e.id); if (!m || !TUR[m[1]] || map.hasImage(e.id)) return;
     const c = levhaCiz(m[1], +m[2] || 0); map.addImage(e.id, c.getContext('2d').getImageData(0, 0, 92, 92), { pixelRatio: 2 });
   });
-  map.on('style.load', katmanlar);
+  map.on('style.load', katmanlar); map.on('error', trafikHatasi);
   map.on('moveend', () => { if (S.mod !== 'nav') { gorunumVerisi(); const c = map.getCenter(); yaz('son', { c: [c.lng, c.lat], z: map.getZoom() }); } });
   map.on('rotate', () => { const b = map.getBearing(); $('pusula').classList.toggle('var', !suruste() && Math.abs(b) > 2); $('pusula').firstChild.style.transform = `rotate(${-b}deg)`; });
   const el = map.getCanvasContainer();
@@ -179,7 +230,7 @@ let dokunuyor = false;
 function birak() { if (S.izle) { S.izle = false; $('ortala').classList.toggle('var', suruste()); $('konumDg').classList.remove('acik'); } }
 function tikla(e) {
   if (!stilHazir) return;
-  const k = 14, f = map.queryRenderedFeatures([[e.point.x - k, e.point.y - k], [e.point.x + k, e.point.y + k]], { layers: ['radar', 'olay'] })[0];
+  const k = 14, f = map.queryRenderedFeatures([[e.point.x - k, e.point.y - k], [e.point.x + k, e.point.y + k]], { layers: ['radar', 'olay', 'olay-cizgi'] })[0];
   if (f) return f.layer.id === 'radar' ? radarKart(f.properties.id) : olayKart(f.properties.id);
   if (S.mod === 'rota') {
     const p = [e.lngLat.lng, e.lngLat.lat], esik = 25 * 156543 * Math.cos(p[1] * Math.PI / 180) / 2 ** map.getZoom() / 2;
@@ -212,9 +263,10 @@ async function olayAl(k) {
   olayKutu = g; olayZ = Date.now();
   try { olaylar = await V.olaylar(g, ayar.key); olayCiz(); } catch (e) { olayKutu = null; if (e.kod === 429) bildir('Günlük trafik kotası doldu.'); }
 }
+const olayTur = c => c === 1 ? 'kaza' : c === 8 ? 'kapali' : c === 7 || c === 9 ? 'calisma' : 'tehlike';
 function olayCiz() {
-  const im = c => c === 1 ? 'lv-kaza-' : c === 9 || c === 7 || c === 8 ? 'lv-calisma-' : 'lv-tehlike-';
-  veriKoy('olay', FC(olaylar.flatMap(o => [...(o.c === 6 ? [] : [nokta(o.nokta, { id: o.id, im: im(o.c) })]), ...(o.cizgi && o.c !== 6 ? [cizgi(o.cizgi, {})] : [])])));
+  // Sıkışıklık (6) zaten yol renginden görünür; burada yalnızca kaza, çalışma, kapalı yol vb. gösterilir
+  veriKoy('olay', FC(olaylar.flatMap(o => [...(o.c === 6 ? [] : [nokta(o.orta, { id: o.id, im: 'lv-' + olayTur(o.c) + '-' })]), ...(o.cizgi && o.c !== 6 ? [cizgi(o.cizgi, { id: o.id, tur: olayTur(o.c) })] : [])])));
 }
 function radarCiz() {
   const a = tumRadarlar();
@@ -230,7 +282,8 @@ function radarKart(id) {
 }
 function olayKart(id) {
   const o = olaylar.find(x => x.id === id); if (!o) return;
-  ortu(`<h2>${h(o.ad || 'Trafik olayı')}</h2><p class="mut">${h([o.from, o.to].filter(Boolean).join(' – '))}</p>${o.delay ? `<p class="gec">${G.sureYaz(o.delay)} gecikme</p>` : ''}<div class="dgs"><button class="dg ana" data-e="ortuKapat">Tamam</button></div>`);
+  const t = olayTur(o.c);
+  ortu(`<div class="sr"><img src="${levhaResim(t)}" width="46" height="46" alt=""><h2>${o.c === 1 || o.c > 6 && o.c < 10 ? TUR[t].ad : h(o.ad || 'Trafik olayı')}</h2></div><p class="mut">${h([o.from, o.to].filter(Boolean).join(' – '))}</p>${o.delay ? `<p class="gec">${G.sureYaz(o.delay)} gecikme</p>` : ''}<div class="dgs"><button class="dg ana" data-e="ortuKapat">Tamam</button></div>`);
 }
 
 /* ---------- Konum ---------- */
@@ -238,7 +291,7 @@ let benM, hedefM, durakM = [], izlemeNo = null, konumBekle = [];
 function benIsaret() {
   if (benM) return;
   const el = document.createElement('div'); el.className = 'ben';
-  el.innerHTML = '<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" fill="#fff"/><path d="M22 7l11 26-11-6-11 6z" fill="#1f6feb"/></svg>';
+  el.innerHTML = '<svg class="bn" viewBox="0 0 44 44"><circle cx="22" cy="22" r="21" fill="#1f6feb" opacity=".2"/><circle cx="22" cy="22" r="10" fill="#fff"/><circle cx="22" cy="22" r="7" fill="#1f6feb"/></svg><svg class="bo" viewBox="0 0 44 44"><circle cx="22" cy="22" r="20" fill="#fff"/><circle cx="22" cy="22" r="17" fill="#1f6feb"/><path d="M22 9l9 22-9-5-9 5z" fill="#fff"/></svg>';
   benM = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' });
 }
 function konumBasla() {
@@ -630,7 +683,7 @@ document.addEventListener('change', e => {
 async function anahtarKaydet() {
   const k = $('anahtar').value.trim(); if (!k) return bildir('Önce anahtarı yapıştır.');
   try { await V.anahtarDene(k); } catch (e) { return bildir(e.kod === 401 || e.kod === 403 || e.kod === 400 ? 'TomTom bu anahtarı kabul etmedi. Eksiksiz kopyaladığını kontrol et.' : 'Anahtar denenemedi. İnternetini kontrol et.', 5000); }
-  ayar.key = k; ayar.trafik = true; ayarYaz(); dugmeDurum(); tamKapat(); stilYukle(); gorunumVerisi(); bildir('Canlı trafik açıldı.');
+  ayar.key = k; ayar.trafik = true; trafikResme = false; trafikHata = 0; ayarYaz(); dugmeDurum(); tamKapat(); stilYukle(); gorunumVerisi(); bildir('Canlı trafik açıldı.');
 }
 
 /* ---------- Olaylar ---------- */
@@ -667,10 +720,10 @@ $('sesDg').onclick = () => { ayar.ses = !ayar.ses; ayarYaz(); if (!ayar.ses && w
 $('ortala').onclick = () => { S.izle = true; $('ortala').classList.remove('var'); G0.z = map.getZoom(); canlandir(); };
 $('konumDg').onclick = async () => { const p = await konumAl(); if (!p) return; S.izle = S.konumIzle = true; $('konumDg').classList.add('acik'); map.easeTo({ center: p, zoom: Math.max(map.getZoom(), 15.5), padding: { top: 0, bottom: 0, left: 0, right: 0 } }); };
 $('radarDg').onclick = () => { ayar.radar = !ayar.radar; ayarYaz(); gorunur('radar', ayar.radar); radarCiz(); dugmeDurum(); gorunumVerisi(); bildir(ayar.radar ? 'Radarlar açık' : 'Radarlar kapalı'); };
-$('trafikDg').onclick = () => { if (!ayar.key) return tam('<h2>Trafik durumu</h2>', trafikAyar()); ayar.trafik = !ayar.trafik; ayarYaz(); ['trafik', 'olay', 'olay-cizgi'].forEach(i => gorunur(i, ayar.trafik)); dugmeDurum(); gorunumVerisi(); };
+$('trafikDg').onclick = () => { if (!ayar.key) return tam('<h2>Trafik durumu</h2>', trafikAyar()); ayar.trafik = !ayar.trafik; ayarYaz(); [...TR_KATMAN, 'olay', 'olay-cizgi'].forEach(i => gorunur(i, ayar.trafik)); dugmeDurum(); gorunumVerisi(); };
 addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('ortu').hidden) ortuKapat(); else if (!$('tam').hidden) tamKapat(); } });
 // Trafik renklerini ve gece/gündüzü tazele
-setInterval(() => { if (document.hidden) return; temaUygula(); if (stilHazir && ayar.key && ayar.trafik && map.getSource('trafik')) map.getSource('trafik').setTiles([V.trafikKaro(ayar.key, koyu)]); }, 18e4);
+setInterval(() => { if (document.hidden) return; temaUygula(); if (stilHazir && ayar.key && ayar.trafik && map.getSource('trafik')) map.getSource('trafik').setTiles([trafikResme ? V.trafikResim(ayar.key, koyu) : V.trafikCizgi(ayar.key)]); }, 18e4);
 
 /* ---------- Açılış ---------- */
 const prm = new URLSearchParams(location.search), hd = /^(-?[\d.]+),(-?[\d.]+)$/.exec(prm.get('hedef') || ''), linkVar = !!hd;

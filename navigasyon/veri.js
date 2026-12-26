@@ -160,13 +160,15 @@ function sinir(p, brg) {
 }
 
 /* Trafik (TomTom) */
-const trafikKaro = (key, koyu) => `${TT}/traffic/map/4/tile/flow/relative0${koyu ? '-dark' : ''}/{z}/{x}/{y}.png?tileSize=512&thickness=8&key=${encodeURIComponent(key)}`;
+// Çizgi (vektör) karolar; hesapta kapalıysa resim karolara düşülür
+const trafikCizgi = key => `${TT}/traffic/map/4/tile/flow/relative/{z}/{x}/{y}.pbf?key=${encodeURIComponent(key)}`;
+const trafikResim = (key, koyu) => `${TT}/traffic/map/4/tile/flow/relative0${koyu ? '-dark' : ''}/{z}/{x}/{y}.png?tileSize=512&key=${encodeURIComponent(key)}`;
 async function olaylar(b, key) {
   const f = '{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description},from,to,length,delay}}}';
   const j = await al(`${TT}/traffic/services/5/incidentDetails?key=${encodeURIComponent(key)}&bbox=${b.map(x => x.toFixed(4)).join(',')}&fields=${encodeURIComponent(f)}&language=tr-TR&timeValidityFilter=present`);
-  return (j.incidents || []).map(i => { const g = i.geometry, p = i.properties; return { id: p.id, c: p.iconCategory, sev: p.magnitudeOfDelay, ad: (p.events || []).map(e => e.description).filter(Boolean).join(', '), from: p.from, to: p.to, delay: p.delay, len: p.length, nokta: g.type === 'Point' ? g.coordinates : g.coordinates[0], cizgi: g.type === 'LineString' ? g.coordinates : null }; });
+  return (j.incidents || []).map(i => { const g = i.geometry, p = i.properties; return { id: p.id, c: p.iconCategory, sev: p.magnitudeOfDelay, ad: (p.events || []).map(e => e.description).filter(Boolean).join(', '), from: p.from, to: p.to, delay: p.delay, len: p.length, orta: g.type === 'Point' ? g.coordinates : g.coordinates[g.coordinates.length >> 1], cizgi: g.type === 'LineString' ? g.coordinates : null }; });
 }
 const anahtarDene = key => al(`${TT}/search/2/search/Ankara.json?limit=1&key=${encodeURIComponent(key)}`);
 
-window.Veri = { ara, yedekAra, adres, KATEGORI, kategori, rota, radarIndir, radarlar, rotaRadarIndir, kutuKareleri, sinirIndir, sinir, trafikKaro, olaylar, anahtarDene };
+window.Veri = { ara, yedekAra, adres, KATEGORI, kategori, rota, radarIndir, radarlar, rotaRadarIndir, kutuKareleri, sinirIndir, sinir, trafikCizgi, trafikResim, olaylar, anahtarDene };
 })();

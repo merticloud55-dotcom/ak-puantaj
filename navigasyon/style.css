@@ -136,3 +136,7 @@ h2{margin:0;font-size:20px;font-weight:800;line-height:1.25;overflow-wrap:anywhe
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 [data-mod=nav] .maplibregl-ctrl-bottom-left,[data-mod=serbest] .maplibregl-ctrl-bottom-left{margin-left:88px}
 .sat .okn{font-size:10px}
+@media (display-mode:standalone){html,body{height:100vh}}
+html.kisa{--alt:0px}
+.ben svg{position:absolute;inset:0}.ben .bo{display:none}
+[data-mod=nav] .ben .bo,[data-mod=serbest] .ben .bo{display:block}[data-mod=nav] .ben .bn,[data-mod=serbest] .ben .bn{display:none}
