@@ -4,7 +4,7 @@ name: Web uygulamasını yayınla
 on:
   push:
     branches: [claude/puanto-app-clone-1wmf8v, main]
-    paths: ['app/src/assets/**', 'hava/**', 'yemek/**', '.github/workflows/pages.yml']
+    paths: ['app/src/assets/**', 'hava/**', 'yemek/**', 'navigasyon/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - name: Siteyi hazırla (puantaj kökte, hava durumu /hava, yemek /yemek altında)
+      - name: Siteyi hazırla (puantaj kökte, hava durumu /hava, yemek /yemek, navigasyon /navigasyon altında)
         run: |
           mkdir -p _site
           cp -r app/src/assets/. _site/
@@ -30,6 +30,8 @@ jobs:
           cp -r hava/. _site/hava/
           mkdir -p _site/yemek
           cp -r yemek/. _site/yemek/
+          mkdir -p _site/navigasyon
+          cp -r navigasyon/. _site/navigasyon/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

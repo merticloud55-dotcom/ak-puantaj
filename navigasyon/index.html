@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#00583a">
+<meta name="description" content="Radar uyarılı, trafik durumlu sesli navigasyon">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Navigasyon">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<title>AK Navigasyon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-mod="gez">
+<div id="harita"></div>
+
+<div id="ust">
+  <div id="arabar">
+    <button id="araAc"><svg class="i"><use href="#s-ara"/></svg><span>Nereye gidiyoruz?</span></button>
+    <button id="ayarAc" class="dy" aria-label="Ayarlar"><svg class="i"><use href="#s-ayar"/></svg></button>
+  </div>
+  <div id="cipler"></div>
+</div>
+
+<div id="tabela" aria-live="polite">
+  <button id="tabelaAna"><span id="tabelaOk"></span><span class="ty"><b id="tabelaM"></b><span id="tabelaS"></span></span></button>
+  <div id="tabelaSonra"></div>
+</div>
+<div id="radarUyari" role="alert"><span id="ruLevha"></span><span class="ty"><b id="ruBaslik"></b><span id="ruAlt"></span></span><span id="ruM"></span><i id="ruCubuk"></i></div>
+
+<div id="dugmeler">
+  <button id="pusula" class="fb" aria-label="Kuzeye çevir"><svg class="i"><use href="#s-pusula"/></svg></button>
+  <button id="sesDg" class="fb nv" aria-label="Sesli yönlendirme"><svg class="i"><use href="#s-ses"/></svg></button>
+  <button id="genelDg" class="fb nv rt" aria-label="Rotanın tamamını göster"><svg class="i"><use href="#s-genel"/></svg></button>
+  <button id="durakDg" class="fb nv rt" aria-label="Yol üstünde ara"><svg class="i"><use href="#s-benzin"/></svg></button>
+  <button id="trafikDg" class="fb gz" aria-label="Trafik durumu"><svg class="i"><use href="#s-trafik"/></svg></button>
+  <button id="radarDg" class="fb gz" aria-label="Radarları göster"><svg class="i"><use href="#s-radar"/></svg></button>
+  <button id="bildirDg" class="fb vurgu" aria-label="Bildir"><svg class="i"><use href="#s-arti"/></svg></button>
+  <button id="konumDg" class="fb gz" aria-label="Konumum"><svg class="i"><use href="#s-konum"/></svg></button>
+</div>
+
+<div id="hizlar"><div id="sinirLv"></div><div id="hizKt"><b id="hizD">0</b><span>km/sa</span></div></div>
+<button id="ortala"><svg class="i"><use href="#s-ok"/></svg>Ortala</button>
+<div id="lejant"><i style="background:#2fa84f"></i>Akıcı<i style="background:#f0a51b"></i>Yoğun<i style="background:#d93025"></i>Sıkışık</div>
+
+<section id="panel"></section>
+<section id="tam" hidden></section>
+<div id="ortu" hidden></div>
+<div id="bildiri" role="status"></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="s-ara" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+<symbol id="s-ayar" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></symbol>
+<symbol id="s-geri" viewBox="0 0 24 24"><path d="M20 12H5M11 5l-7 7 7 7"/></symbol>
+<symbol id="s-kapat" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+<symbol id="s-ev" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
+<symbol id="s-is" viewBox="0 0 24 24"><path d="M3 8h18v12H3zM9 8V5h6v3M3 13h18"/></symbol>
+<symbol id="s-benzin" viewBox="0 0 24 24"><path d="M4 21V4h9v17M3 21h11M7 8h3M13 12h2.500v5a1.700 1.700 0 0 0 3.500 0V9l-3-3"/></symbol>
+<symbol id="s-sarj" viewBox="0 0 24 24"><path d="M13 3 6 13h5l-1 8 8-11h-6z"/></symbol>
+<symbol id="s-otopark" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M10 17V8h3a2.600 2.600 0 0 1 0 5.200h-3"/></symbol>
+<symbol id="s-yemek" viewBox="0 0 24 24"><path d="M7 3v18M4 3v5a3 3 0 0 0 6 0V3M17 21v-7h-2.500V8c0-3 1-5 2.500-5z"/></symbol>
+<symbol id="s-eczane" viewBox="0 0 24 24"><path d="M9 4h6v5h5v6h-5v5H9v-5H4V9h5z"/></symbol>
+<symbol id="s-hastane" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 8v8M15 8v8M9 12h6"/></symbol>
+<symbol id="s-mola" viewBox="0 0 24 24"><path d="M5 9h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 10h2a2 2 0 0 1 0 5h-2M8 3v3M12 3v3"/></symbol>
+<symbol id="s-konum" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></symbol>
+<symbol id="s-ok" viewBox="0 0 24 24"><path d="M12 3l7 17-7-4-7 4z"/></symbol>
+<symbol id="s-pusula" viewBox="0 0 24 24"><path d="M12 3l4 9H8z" fill="#d93025" stroke="#d93025"/><path d="M12 21l4-9H8z"/></symbol>
+<symbol id="s-ses" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4zM16.500 9a4.500 4.500 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/></symbol>
+<symbol id="s-sessiz" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4zM17 9.500l5 5M22 9.500l-5 5"/></symbol>
+<symbol id="s-genel" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.500"/><circle cx="18" cy="6" r="2.500"/><path d="M8.500 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.500"/></symbol>
+<symbol id="s-trafik" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="4"/><circle cx="12" cy="7" r="1.600"/><circle cx="12" cy="12" r="1.600"/><circle cx="12" cy="17" r="1.600"/></symbol>
+<symbol id="s-radar" viewBox="0 0 24 24"><path d="M3 7h12v7H3zM15 9l5-2v7l-5-2M9 14v7M6 21h6"/></symbol>
+<symbol id="s-arti" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="s-yildiz" viewBox="0 0 24 24"><path d="m12 3 2.700 5.800 6.300.800-4.600 4.300 1.200 6.300L12 17.100 6.400 20.200l1.200-6.300L3 9.600l6.300-.800z"/></symbol>
+<symbol id="s-saat" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="s-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.500 7-12a7 7 0 0 0-14 0c0 5.500 7 12 7 12z"/><circle cx="12" cy="9" r="2.500"/></symbol>
+<symbol id="s-paylas" viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4M5 12v8h14v-8"/></symbol>
+<symbol id="s-liste" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+<symbol id="s-sil" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></symbol>
+<symbol id="s-uyari" viewBox="0 0 24 24"><path d="M12 4 2.500 20h19zM12 10v4M12 17h.01"/></symbol>
+</defs></svg>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="geo.js"></script>
+<script src="veri.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
