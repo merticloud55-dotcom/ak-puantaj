@@ -8,7 +8,7 @@ Telefona uygulama gibi eklenebilen, radar uyarılı ve trafik durumlu sesli navi
 - **Hız:** anlık hız, yolun sınırı, aşımda kırmızı gösterge
 - **Canlı trafik:** yoğunluk renkleri, kaza/çalışma/kapalı yol, trafiğe göre süre, 5 dakikada bir daha hızlı yol kontrolü
 - **Yol üstünde:** benzinlik, şarj, mola, yemek; ev, iş ve kayıtlı yerler; kendi radar/kaza bildirimlerin (yalnızca bu telefonda)
-- Gece otomatik koyu harita, ekranı açık tutma, konum paylaşma bağlantısı (`?hedef=enlem,boylam&ad=...`)
+- 3B harita (pencereli binalar, çatı, gölge), TomTom anahtarıyla uydu görünümü ya da düz harita; gece otomatik koyu, ekranı açık tutma, konum paylaşma bağlantısı (`?hedef=enlem,boylam&ad=...`)
 
 ## Canlı trafik anahtarı
 Trafik verisi TomTom'dan gelir ve ücretsiz bir anahtar ister. Anahtar uygulamada **Ayarlar → Canlı trafik** bölümüne girilir, yalnızca o telefonda saklanır. Depoya anahtar yazmayın. Anahtar yoksa uygulama trafiksiz çalışır ve bunu rotada açıkça yazar.

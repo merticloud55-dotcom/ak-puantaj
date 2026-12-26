@@ -161,6 +161,7 @@ function sinir(p, brg) {
 
 /* Trafik (TomTom) */
 // Çizgi (vektör) karolar; hesapta kapalıysa resim karolara düşülür
+const uyduKaro = key => `${TT}/map/1/tile/sat/main/{z}/{x}/{y}.jpg?key=${encodeURIComponent(key)}`;
 const trafikCizgi = key => `${TT}/traffic/map/4/tile/flow/relative/{z}/{x}/{y}.pbf?key=${encodeURIComponent(key)}`;
 const trafikResim = (key, koyu) => `${TT}/traffic/map/4/tile/flow/relative0${koyu ? '-dark' : ''}/{z}/{x}/{y}.png?tileSize=512&key=${encodeURIComponent(key)}`;
 async function olaylar(b, key) {
@@ -170,5 +171,5 @@ async function olaylar(b, key) {
 }
 const anahtarDene = key => al(`${TT}/search/2/search/Ankara.json?limit=1&key=${encodeURIComponent(key)}`);
 
-window.Veri = { ara, yedekAra, adres, KATEGORI, kategori, rota, radarIndir, radarlar, rotaRadarIndir, kutuKareleri, sinirIndir, sinir, trafikCizgi, trafikResim, olaylar, anahtarDene };
+window.Veri = { ara, yedekAra, adres, KATEGORI, kategori, rota, radarIndir, radarlar, rotaRadarIndir, kutuKareleri, sinirIndir, sinir, uyduKaro, trafikCizgi, trafikResim, olaylar, anahtarDene };
 })();

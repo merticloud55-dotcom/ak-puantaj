@@ -71,6 +71,7 @@ async function ortam(senaryo, ev) {
     if (/overpass/.test(u)) return r.fulfill(J(/speed_camera/.test(g) ? radarlar : /"maxspeed"/.test(g) ? { elements: [{ tags: { highway: 'primary', maxspeed: '50' }, geometry: yol.map(p => ({ lon: p[0], lat: p[1] })) }] } : /fuel/.test(g) ? { elements: [{ type: 'node', id: 4, lon: yol[60][0], lat: yol[60][1], tags: { amenity: 'fuel', name: 'Örnek Petrol' } }] } : { elements: [] }));
     const kr = /flow\/relative\/(\d+)\/(\d+)\/(\d+)\.pbf/.exec(u);
     if (kr) return RED.pbf ? r.fulfill({ status: 403, headers: { 'access-control-allow-origin': '*' }, body: '' }) : r.fulfill({ status: 200, contentType: 'application/x-protobuf', headers: { 'access-control-allow-origin': '*' }, body: karo(+kr[1], +kr[2], +kr[3], [{ c: yol.slice(0, 31), v: 1 }, { c: yol.slice(30, 55), v: 0.5 }, { c: yol.slice(54, 75), v: 0.2 }, { c: yol.slice(74), v: 0, kapali: true }]) });
+    if (/tile\/sat/.test(u)) return r.fulfill({ status: 403, headers: { 'access-control-allow-origin': '*' }, body: '' });
     if (/tile\/flow/.test(u)) return r.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') });
     return r.abort();
   });
@@ -142,6 +143,10 @@ async function surus({ p, istek, cek, metin }) {
   await p.tap('#ayarAc'); await p.selectOption('#a-tema', 'koyu'); await cek('ayarlar'); await p.tap('[data-e=tamKapat]'); await p.tap('#cipler [data-v=ev]'); await p.waitForSelector('.sec'); await p.waitForTimeout(1200); await cek('koyu');
   await p.tap('[data-e=izle]'); await p.waitForTimeout(2500); await cek('koyu-nav');
   await p.setViewportSize({ width: 844, height: 390 }); await p.waitForTimeout(700); await cek('yatay');
+  await p.setViewportSize({ width: 390, height: 844 }); await p.tap('[data-e=bitir]'); await p.waitForTimeout(600);
+  await p.tap('#gorDg'); await p.tap('[data-e=gorunum][data-v="2b"]'); await p.waitForTimeout(1200); ok(await p.evaluate(() => window.__nav.map().getPitch() < 1), 'düz harita');
+  await p.tap('#gorDg'); await cek('gorunum'); await p.tap('[data-e=gorunum][data-v="3b"]'); await p.waitForTimeout(1200); ok(await p.evaluate(() => window.__nav.map().getPitch() > 50), '3B harita');
+  await p.tap('#gorDg'); await p.tap('[data-e=gorunum][data-v="uydu"]'); await p.waitForSelector('text=Uydu görüntüsü alınamadı'); ok(await p.evaluate(() => window.__nav.ayar.gorunum === '3b'), 'uydu reddedilirse 3B haritaya dönüyor');
   RED.pbf = true; await p.evaluate(() => { const a = JSON.parse(localStorage['aknav.ayar']); a.trafik = true; localStorage['aknav.ayar'] = JSON.stringify(a); }); await p.reload(); await p.waitForTimeout(3000);
   ok(istek.some(x => /flow\/relative0-dark\/.*\.png/.test(x)), 'çizgi karolar reddedilirse resim karolara geçiyor');
 }
